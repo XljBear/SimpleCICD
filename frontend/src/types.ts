@@ -1,0 +1,158 @@
+export interface User {
+  id: number
+  username: string
+  role: 'admin' | 'developer'
+  created_at: string
+}
+
+export interface SSHKey {
+  id: number
+  name: string
+  private_key: string
+  public_key: string
+  created_at: string
+}
+
+export interface Project {
+  id: number
+  name: string
+  description: string
+  git_url: string
+  branch: string
+  ssh_key_id: number
+  webhook_secret: string
+  dockerfile: string
+  image_name: string
+  created_by: number
+  created_at: string
+  enabled: boolean
+  // 项目级部署配置
+  deploy_path: string
+  container_name: string
+  deploy_type: 'run' | 'compose'
+  port_mappings: PortMapping[]
+  compose_file: string
+  compose_service: string
+  pipeline_count?: number
+  member_count?: number
+  build_count?: number
+  last_build_id?: number
+  last_build_status?: string
+  last_build_at?: string
+  last_build_started_at?: string
+  last_commit?: string
+  last_image_tag?: string
+  my_permission?: number
+}
+
+export interface Member {
+  id: number
+  project_id: number
+  user_id: number
+  username: string
+  permission: 'view' | 'build' | 'manage'
+}
+
+export type StepType = 'script' | 'docker_build' | 'deploy'
+
+export interface Step {
+  id: string
+  name: string
+  type: StepType
+  command: string
+  working_dir: string
+  dockerfile: string
+  context: string
+  server_ids?: number[]
+}
+
+export interface Pipeline {
+  id: number
+  project_id: number
+  name: string
+  steps: Step[]
+  created_at: string
+  updated_at: string
+}
+
+export interface BuildStep {
+  id: number
+  step_id: string
+  name: string
+  type: string
+  status: 'pending' | 'running' | 'success' | 'failed' | 'skipped'
+  command: string
+  output: string
+  started_at: string
+  finished_at: string
+}
+
+export interface Build {
+  id: number
+  project_id: number
+  pipeline_id: number
+  pipeline_name: string
+  project_name?: string
+  trigger: 'manual' | 'webhook'
+  branch: string
+  commit: string
+  status: 'queued' | 'running' | 'success' | 'failed' | 'canceled'
+  image_tag: string
+  operator: string
+  started_at: string
+  finished_at: string
+  steps?: BuildStep[]
+}
+
+export interface PortMapping {
+  host_port: number
+  container_port: number
+  protocol?: string
+}
+export interface DeployServer {
+  id: number
+  project_id: number
+  project_ids: number[]
+  name: string
+  host: string
+  port: number
+  user: string
+  auth_type: 'key' | 'password'
+  ssh_key_id: number
+  password?: string
+  enabled: boolean
+}
+
+export interface DeployRecord {
+  id: number
+  build_id: number
+  project_id: number
+  server_id: number
+  server_name: string
+  image_tag: string
+  action: 'deploy' | 'rollback'
+  status: 'success' | 'failed'
+  operator: string
+  output: string
+  created_at: string
+}
+
+export interface WorkspaceStats {
+  total_dirs: number
+  total_bytes: number
+  total_size: string
+  oldest_at: string
+  newest_at: string
+}
+export interface CleanupResult {
+  removed: number
+  freed_bytes: number
+  freed: string
+  details: string[]
+}
+
+export interface ApiResp<T> {
+  code: number
+  message: string
+  data: T
+}

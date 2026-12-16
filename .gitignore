@@ -1,0 +1,29 @@
+# Go 构建产物
+/cicd-server
+*.exe
+*.test
+*.out
+
+# 运行时数据（数据库、SSH 密钥、构建工作区）
+/data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# 前端依赖与临时文件
+frontend/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+
+# 环境变量与日志
+.env
+*.log
+
+# 编辑器与系统文件
+.DS_Store
+.idea/
+.vscode/
+
+# 注意：web/dist 不要忽略。
+# 后端使用 go:embed 内嵌该目录，构建单文件程序时必须存在。

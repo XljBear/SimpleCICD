@@ -1,0 +1,289 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { VueFlow, Handle, Position, MarkerType, applyNodeChanges, useVueFlow } from '@vue-flow/core'
+import { Background } from '@vue-flow/background'
+import { Controls } from '@vue-flow/controls'
+import '@vue-flow/core/dist/style.css'
+import '@vue-flow/core/dist/theme-default.css'
+import '@vue-flow/controls/dist/style.css'
+import { ElMessage } from 'element-plus'
+import { Delete } from '@element-plus/icons-vue'
+import { api, newStep } from '../api'
+import type { DeployServer, Pipeline, Project, Step, StepType } from '../types'
+
+const props = defineProps<{ project: Project }>()
+const emit = defineEmits<{ (e: 'built'): void }>()
+const pipelines = ref<Pipeline[]>([])
+const current = ref<Pipeline | null>(null)
+const draft = ref<Step[]>([])
+const PIPE_NAME = '默认流水线'
+const saving = ref(false)
+const editIndex = ref(-1)
+const editing = ref<Step | null>(null)
+const addDialog = ref(false)
+const canManage = computed(() => (props.project.my_permission ?? -1) >= 2)
+const servers = ref<DeployServer[]>([])
+
+async function loadServers() {
+  try { servers.value = await api.servers.list(props.project.id) }
+  catch { servers.value = [] }
+}
+
+const flowNodes = ref<any[]>([])
+const flowEdges = ref<any[]>([])
+const { fitView } = useVueFlow()
+
+async function load(keepId?: number) {
+  pipelines.value = await api.pipelines.list(props.project.id)
+  if (keepId) current.value = pipelines.value.find(x => x.id === keepId) || pipelines.value[0] || null
+  else current.value = pipelines.value[0] || null
+  resetDraft()
+}
+function resetDraft() {
+  draft.value = current.value ? JSON.parse(JSON.stringify(current.value.steps)) : []
+}
+async function create() {
+  const p = await api.pipelines.save({ project_id: props.project.id, name: PIPE_NAME, steps: [] })
+  ElMessage.success('流水线已创建'); await load(p.id)
+}
+const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(current.value?.steps || []))
+
+async function save() {
+  saving.value = true
+  try {
+    const p = await api.pipelines.save({ id: current.value?.id, project_id: props.project.id, name: PIPE_NAME, steps: draft.value })
+    ElMessage.success('流水线已保存'); await load(p.id)
+  } catch (e: any) { ElMessage.error(e.message) } finally { saving.value = false }
+}
+async function build() {
+  if (!current.value) { ElMessage.warning('请先创建并保存流水线'); return }
+  try {
+    await api.builds.trigger(props.project.id, current.value.id)
+    ElMessage.success('已触发构建'); emit('built')
+  } catch (e: any) { ElMessage.error(e.message) }
+}
+
+function openAdd() { addDialog.value = true }
+function addStep(type: StepType) {
+  draft.value.push(newStep(type))
+  addDialog.value = false
+  editStep(draft.value.length - 1)
+}
+function editStep(i: number) {
+  editIndex.value = i
+  editing.value = JSON.parse(JSON.stringify(draft.value[i]))
+}
+function confirmStep() {
+  if (!editing.value) return
+  if (!editing.value.name.trim()) { ElMessage.warning('步骤名称不能为空'); return }
+  draft.value[editIndex.value] = editing.value
+  editing.value = null
+}
+function removeStep(i: number) { draft.value.splice(i, 1) }
+function typeInfo(t: StepType) {
+  return { script: ['脚本', '#2563eb'], docker_build: ['Docker 构建', '#7c3aed'], deploy: ['部署', '#0891b2'] }[t]
+}
+function desc(s: Step) {
+  if (s.type === 'script') return s.command || '（未配置指令）'
+  if (s.type === 'docker_build') return `Dockerfile: ${s.dockerfile || 'Dockerfile'}\n上下文: ${s.context || '.'}`
+  const ids = s.server_ids || []
+  if (!ids.length) return `部署镜像到该项目所有启用的服务器，保留最近 7 个历史版本`
+  const names = ids.map(id => servers.value.find(x => x.id === id)?.name || ('#' + id)).join('、')
+  return `部署镜像到：${names}\n保留最近 7 个历史版本`
+}
+
+// ---------- Vue Flow ----------
+function rebuildFlow() {
+  const gap = 236
+  const y = 60
+  const nodes: any[] = [{
+    id: 'checkout', type: 'step', position: { x: 40, y }, draggable: false,
+    data: { kind: 'checkout', tag: '自动步骤', color: '#64748b', name: '拉取源码',
+      desc: `从 Git 克隆 ${props.project.branch} 分支，读取 commit 并生成镜像 tag` },
+  }]
+  draft.value.forEach((s, i) => nodes.push({
+    id: 'step-' + s.id, type: 'step', position: { x: 40 + (i + 1) * gap, y },
+    draggable: canManage.value,
+    data: { kind: 'step', index: i, tag: typeInfo(s.type)[0], color: typeInfo(s.type)[1], name: s.name, desc: desc(s), stepType: s.type },
+  }))
+  if (canManage.value) nodes.push({
+    id: 'add', type: 'step', position: { x: 40 + (draft.value.length + 1) * gap, y }, draggable: false,
+    data: { kind: 'add', tag: '', color: '', name: '添加步骤', desc: '' },
+  })
+  flowNodes.value = nodes
+  const ids = nodes.map(n => n.id)
+  flowEdges.value = ids.slice(0, -1).map((id, i) => ({
+    id: 'e-' + i, type: 'default', source: id, target: ids[i + 1], animated: true,
+    style: { stroke: '#94a3b8', strokeWidth: 2 },
+    markerEnd: { type: MarkerType.ArrowClosed, color: '#94a3b8' },
+  }))
+  nextTick(() => { try { fitView({ padding: 0.18, duration: 250, maxZoom: 1.1 }) } catch { /* 首次渲染忽略 */ } })
+}
+function onNodesChange(changes: any[]) { flowNodes.value = applyNodeChanges(changes, flowNodes.value) }
+// 拖动结束后按落点 x 坐标重排步骤，随后重新对齐为线性流水线
+function onNodeDragStop({ node }: any) {
+  if (node?.data?.kind !== 'step' || !canManage.value) return
+  const oldIndex = node.data.index as number
+  const steps = flowNodes.value.filter(n => n.data?.kind === 'step')
+  // node 是事件携带的实时节点，其它节点取受控数组里的最新位置
+  const draggedX = node.position?.x ?? 0
+  let newIndex = 0
+  for (const n of steps) {
+    if (n.id === node.id) continue
+    if (draggedX > (n.position?.x ?? 0)) newIndex++
+  }
+  if (newIndex === oldIndex) { rebuildFlow(); return }
+  const next = [...draft.value]
+  const [item] = next.splice(oldIndex, 1)
+  next.splice(newIndex, 0, item)
+  draft.value = next
+  rebuildFlow()
+  ElMessage.success(`步骤已移动到第 ${newIndex + 1} 位`)
+}
+function onNodeClick({ node }: any) {
+  const data = node?.data
+  if (data?.kind === 'add') openAdd()
+  else if (data?.kind === 'step') editStep(data.index)
+}
+watch([draft, canManage, () => props.project.branch], rebuildFlow, { deep: true })
+onMounted(() => { loadServers(); load(); rebuildFlow() })
+</script>
+
+<template>
+  <div>
+    <div class="spread mb16">
+      <div class="row">
+        <el-button v-if="canManage && current" type="primary" plain @click="openAdd">+ 添加步骤</el-button>
+        <el-tag v-if="dirty" type="warning" size="small">未保存的修改</el-tag>
+      </div>
+      <div class="row">
+        <el-button type="primary" :disabled="!canManage || !dirty" :loading="saving" @click="save">保存流水线</el-button>
+        <el-button type="success" :disabled="!canManage || !current || dirty" @click="build">▶ 手动构建</el-button>
+      </div>
+    </div>
+
+    <div v-if="current" class="card">
+      <div class="small muted mb8">点击节点编辑步骤，按住节点拖动可调整顺序；某一步失败后流水线立即中断，后续步骤标记为跳过。</div>
+
+      <div class="flow-canvas">
+        <VueFlow
+          :nodes="flowNodes"
+          :edges="flowEdges"
+          :nodes-draggable="canManage"
+          :nodes-connectable="false"
+          :elements-selectable="false"
+          :zoom-on-double-click="false"
+          :min-zoom="0.35"
+          :max-zoom="1.6"
+          fit-view-on-init
+          @nodes-change="onNodesChange"
+          @node-drag-stop="onNodeDragStop"
+          @node-click="onNodeClick"
+        >
+          <template #node-step="{ data }">
+            <div class="vf-node" :class="{ 'vf-locked': data.kind !== 'step', 'vf-add': data.kind === 'add' }">
+              <Handle type="target" :position="Position.Left" v-if="data.kind !== 'checkout'" />
+              <span v-if="data.tag" class="vf-tag" :style="{ background: data.color }">{{ data.tag }}</span>
+              <div class="vf-title">{{ data.kind === 'checkout' ? '① ' : data.kind === 'step' ? `${data.index + 2}. ` : '' }}{{ data.name }}</div>
+              <div class="vf-desc mono">{{ data.desc || (data.kind === 'add' ? '点击添加新的流水线步骤' : '') }}</div>
+              <el-button
+                v-if="data.kind === 'step' && canManage"
+                class="vf-remove"
+                circle
+                size="small"
+                type="danger"
+                plain
+                title="删除该步骤"
+                @click.stop="removeStep(data.index)"
+              >
+                <el-icon><Delete /></el-icon>
+              </el-button>
+              <Handle type="source" :position="Position.Right" v-if="data.kind !== 'add'" />
+            </div>
+          </template>
+          <Background :gap="18" :size="1" />
+          <Controls />
+        </VueFlow>
+      </div>
+    </div>
+    <div v-else class="card empty-pipeline">
+      <div class="empty-icon">⚙</div>
+      <h3>还没有流水线</h3>
+      <p class="muted">每个项目配置一条流水线，定义从源码到镜像到部署的完整步骤。</p>
+      <el-button v-if="canManage" type="primary" @click="create">创建流水线</el-button>
+    </div>
+
+    <el-dialog v-model="addDialog" title="添加流水线步骤" width="480px">
+      <div class="grid" style="gap:10px">
+        <el-button class="add-opt" @click="addStep('script')">
+          <b>执行脚本</b><span>在源码目录执行任意 shell 指令（如 npm install、go test）</span>
+        </el-button>
+        <el-button class="add-opt" @click="addStep('docker_build')">
+          <b>构建 Docker 镜像</b><span>docker build 并打上版本 tag（需项目配置镜像名称）</span>
+        </el-button>
+        <el-button class="add-opt" @click="addStep('deploy')">
+          <b>部署到服务器</b><span>通过 SSH 分发镜像并重启容器，自动保留 7 个历史版本</span>
+        </el-button>
+      </div>
+    </el-dialog>
+
+    <el-dialog :model-value="editing !== null" title="编辑步骤" width="560px" @close="editing = null">
+      <el-form v-if="editing" :model="editing" label-width="100px">
+        <el-form-item label="步骤名称"><el-input v-model="editing.name" /></el-form-item>
+        <el-form-item label="类型">
+          <el-select v-model="editing.type" disabled>
+            <el-option label="执行脚本" value="script" />
+            <el-option label="Docker 构建" value="docker_build" />
+            <el-option label="部署" value="deploy" />
+          </el-select>
+        </el-form-item>
+        <template v-if="editing.type === 'script'">
+          <el-form-item label="工作目录"><el-input v-model="editing.working_dir" placeholder="留空为源码根目录" /></el-form-item>
+          <el-form-item label="操作指令">
+            <el-input v-model="editing.command" type="textarea" :rows="8" placeholder="npm install&#10;npm run build" class="mono" />
+            <div class="small muted mt8">支持多行，按顺序在同一个 shell 中执行；任意命令失败即中断流水线。</div>
+          </el-form-item>
+        </template>
+        <template v-if="editing.type === 'docker_build'">
+          <el-form-item label="Dockerfile"><el-input v-model="editing.dockerfile" placeholder="Dockerfile" /></el-form-item>
+          <el-form-item label="构建上下文"><el-input v-model="editing.context" placeholder="." /></el-form-item>
+          <div class="small muted">镜像 tag 由项目配置的镜像名称 + 构建号 + commit 自动生成。</div>
+        </template>
+        <template v-if="editing.type === 'deploy'">
+          <el-form-item label="目标服务器">
+            <el-select v-model="editing.server_ids" multiple collapse-tags collapse-tags-tooltip placeholder="全部启用的服务器" style="width:100%">
+              <el-option v-for="s in servers" :key="s.id" :label="s.name + (s.enabled ? '' : '（已停用）')" :value="s.id" />
+            </el-select>
+            <div class="small muted mt8">不选则部署到项目下所有启用的服务器；勾选后只部署到指定服务器。</div>
+          </el-form-item>
+          <el-alert type="info" :closable="false" title="镜像会分发到所选服务器，保留最近 7 个版本，可在「历史版本 / 回滚」中快速回退。" />
+        </template>
+      </el-form>
+      <template #footer><el-button @click="editing = null">取消</el-button><el-button type="primary" @click="confirmStep">确定</el-button></template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.empty-pipeline { text-align: center; padding: 50px 20px; }
+.empty-icon { font-size: 44px; color: var(--brand); margin-bottom: 8px; }
+.empty-pipeline h3 { margin: 0 0 6px; font-size: 17px; }
+.empty-pipeline p { margin: 0 0 18px; font-size: 13px; }
+.flow-canvas { height: 320px; border: 1px solid var(--border); border-radius: 10px; background: #fbfcfe; overflow: hidden; }
+.vf-node { width: 206px; min-height: 128px; background: #fff; border: 1px solid var(--border); border-radius: 10px;
+  padding: 12px; cursor: pointer; box-shadow: 0 2px 8px rgba(15,23,42,.06); transition: .15s; position: relative; }
+.vf-node:hover { border-color: var(--brand); box-shadow: 0 6px 18px rgba(37,99,235,.16); transform: translateY(-2px); }
+.vf-node.vf-locked { background: #f8fafc; cursor: default; }
+.vf-node.vf-add { border-style: dashed; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; color: var(--muted); }
+.vf-tag { font-size: 11px; color: #fff; border-radius: 4px; padding: 2px 7px; display: inline-block; margin-bottom: 8px; }
+.vf-title { font-weight: 650; font-size: 14px; margin-bottom: 6px; }
+.vf-desc { font-size: 12px; color: var(--muted); line-height: 1.5; max-height: 48px; overflow: hidden; white-space: pre-wrap; }
+.vf-remove { position: absolute; top: 7px; right: 7px; width: 22px; height: 22px; margin: 0; padding: 0;
+  opacity: 0; transition: opacity .15s; z-index: 2; }
+.vf-node:hover .vf-remove { opacity: 1; }
+.add-opt { display: flex; flex-direction: column; align-items: flex-start; height: auto; padding: 14px; text-align: left; white-space: normal; }
+.add-opt span { color: var(--muted); font-size: 12px; margin-top: 4px; }
+:deep(.vue-flow__node) { cursor: default; }
+:deep(.vue-flow__controls-button) { background: #fff; border-bottom: 1px solid var(--border); }
+</style>

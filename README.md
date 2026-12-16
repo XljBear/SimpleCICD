@@ -1,0 +1,203 @@
+# CI/CD 管理系统
+
+一个可独立部署的轻量级 CI/CD 系统：Go 后端 + Vue 3 / TypeScript 前端 + SQLite。前端构建产物通过 `go:embed` 内嵌到后端可执行文件中，最终只需要一个二进制文件和一份数据目录即可运行。
+
+## 功能特性
+
+- 用户与权限
+  - 系统角色：`admin` / `developer`
+  - 项目权限：仅可见、可构建、项目管理
+  - JWT 登录鉴权，密码使用 bcrypt 存储
+
+- 项目管理
+  - Git 仓库地址、监听分支、Webhook Secret
+  - 项目启用/停用
+  - 镜像名称配置，默认使用项目名
+  - 项目成员授权
+  - 最近构建状态、耗时、镜像 Tag 概览
+
+- SSH 密钥与服务器
+  - 支持生成/导入 SSH 私钥并统一管理
+  - 服务器支持私钥或账号密码登录
+  - 一台服务器可关联多个项目
+  - 服务器仅保存连接信息，部署目录、部署方式、端口映射等配置放在项目中
+
+- 图形化流水线
+  - 基于 Vue Flow
+  - 每个项目一条流水线
+  - 固定起始节点「拉取源码」
+  - 支持脚本、Docker 构建、部署节点
+  - 支持拖动排序、节点编辑、删除步骤
+  - 部署节点可选择目标服务器，不选则部署到项目下所有启用服务器
+  - 某一步失败后流水线立即中断，后续步骤标记为跳过
+
+- 构建与日志
+  - 支持手动触发和 Webhook 触发
+  - 分支匹配、commit 去重
+  - Webhook 支持 GitHub 签名、GitLab Token、通用 Token 或请求体 secret
+  - 实时查看步骤状态、输出日志、单步耗时和构建总耗时
+  - 支持取消正在运行/排队的构建
+
+- 镜像与部署
+  - Docker 构建后自动打版本 Tag
+  - 镜像通过 `docker save | SSH stdin | docker load` 流式传输，不依赖镜像仓库
+  - BuildKit 权限异常时自动回退 legacy builder
+  - 支持 `docker run` 和 `docker compose` 两种部署方式
+  - 通过 `.env` 写入 `APP_IMAGE` 和 `IMAGE_TAG`
+  - 支持多个端口映射，也支持不映射端口
+  - 每个项目自动保留最近 7 个镜像版本
+  - 支持历史版本回滚
+
+- 系统维护
+  - 构建工作区统计
+  - 按保留次数清理历史工作区
+  - 一键清空所有历史工作区
+  - 正在运行或排队中的构建工作区受保护
+
+## 技术栈
+
+- 后端：Go、SQLite（`modernc.org/sqlite`，纯 Go 驱动）
+- 前端：Vue 3、TypeScript、Vite、Element Plus、Pinia、Vue Router、Vue Flow
+- 部署：单文件 Go 二进制，前端静态资源通过 `go:embed` 内嵌
+
+## 目录结构
+
+```text
+.
+├── main.go                 # 后端入口
+├── go.mod / go.sum         # Go 依赖
+├── internal/               # 后端业务代码
+│   ├── api/                # HTTP 接口与静态资源服务
+│   ├── auth/               # JWT 与权限中间件
+│   ├── core/               # 流水线、Git、Docker、部署、清理
+│   ├── model/              # 数据模型
+│   ├── store/              # SQLite 存储层
+│   └── util/               # 通用工具
+├── frontend/               # 前端源码
+├── web/
+│   └── dist/               # 前端编译产物，需保留，供 go:embed 使用
+├── data/                   # 运行时数据，默认不提交到 git
+│   ├── cicd.db             # SQLite 数据库
+│   ├── keys/               # SSH 密钥
+│   └── workspaces/         # 构建工作区
+├── build.sh                # 构建脚本
+├── run.sh                  # 启动脚本
+└── .gitignore
+```
+
+## 快速开始
+
+### 1. 构建
+
+完整构建会先编译前端到 `web/dist/`，再编译后端单文件程序：
+
+```bash
+./build.sh
+```
+
+如果前端已经构建好，只想重新编译后端：
+
+```bash
+SKIP_FRONTEND=1 ./build.sh
+```
+
+也可以直接构建后端；前提是 `web/dist/` 已存在：
+
+```bash
+go build -o cicd-server .
+```
+
+### 2. 启动
+
+```bash
+./run.sh
+```
+
+默认监听 `http://127.0.0.1:18080`，数据目录为当前项目下的 `data/`。
+
+也可以用环境变量覆盖：
+
+```bash
+ADDR=:18080 DATA_DIR=/path/to/data ./run.sh
+```
+
+或直接使用二进制：
+
+```bash
+./cicd-server -addr :18080 -data ./data
+```
+
+默认管理员账号：
+
+```text
+admin / admin123
+```
+
+该账号密码仅在首次初始化数据库时生效，登录后请尽快修改或新建管理员。
+
+## 命令行参数
+
+```text
+-addr          监听地址，默认 :8080；run.sh 默认使用 :18080
+-data          数据目录，默认 ./data
+-web           已废弃，前端已内嵌；保留仅为兼容旧启动命令
+-admin-user    初始管理员用户名，默认 admin
+-admin-pass    初始管理员密码，默认 admin123
+```
+
+## Webhook 配置
+
+Webhook 地址格式：
+
+```text
+POST http://<host>:<port>/api/webhook/<项目ID>
+```
+
+在项目设置中配置 Webhook Secret。系统支持以下校验方式：
+
+- GitHub：`X-Hub-Signature-256`
+- GitLab：`X-Gitlab-Token`
+- 通用：`X-CICD-Token`
+- 通用 JSON：请求体中包含 `secret`
+
+只有目标分支的推送才会触发构建；相同 commit 默认不会重复触发。停用的项目会忽略 Webhook。
+
+## 部署说明
+
+部署节点执行时会：
+
+1. 连接目标服务器；
+2. 本机执行 `docker save <tag>`，通过 SSH  stdin 传给远端 `docker load`；
+3. 在部署目录写入 `.env`，包含 `APP_IMAGE` 和 `IMAGE_TAG`；
+4. 按项目配置执行 `docker run` 或 `docker compose up -d --no-build`；
+5. 保留最近 7 个镜像版本，删除更旧版本；
+6. 记录部署结果，可用于回滚。
+
+目标服务器需要安装 Docker，并且 SSH 用户需要有执行 Docker 命令的权限。
+
+## 数据与安全
+
+- 所有数据默认保存在 `data/` 下。
+- `.gitignore` 已忽略 `data/`，避免数据库、SSH 密钥和工作区被提交。
+- `web/dist/` 不应忽略，因为后端编译时需要它进行 `go:embed`。
+- 升级或迁移时，请整体备份 `data/` 目录。
+
+## 开发注意事项
+
+SQLite 使用单连接模式：
+
+```go
+sqlDB.SetMaxOpenConns(1)
+```
+
+二次开发时注意不要在 `rows.Next()` 循环中嵌套执行数据库查询或写入，否则可能导致锁等待。建议先收集结果，关闭 `rows` 后再处理。
+
+前端开发：
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+修改前端后，执行 `./build.sh` 重新生成 `web/dist/`，再重新编译后端即可。
