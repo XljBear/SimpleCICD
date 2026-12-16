@@ -8,7 +8,7 @@ const auth = useAuth()
 const router = useRouter()
 const route = useRoute()
 const title = computed(() => ({
-  projects: '项目', project: '项目详情', keys: 'SSH 密钥', users: '用户管理', maintenance: '系统维护', servers: '部署服务器',
+  projects: '项目', project: '项目详情', keys: 'SSH 密钥', users: '用户管理', maintenance: '系统维护', servers: '部署服务器', profile: '账号设置',
 }[String(route.name)] || 'CI/CD'))
 // el-menu 的 router 模式把 index 当路径用；项目详情页也高亮「项目」
 const activeMenu = computed(() => route.path.startsWith('/projects') ? '/' : route.path)
@@ -34,7 +34,7 @@ function logout() { auth.logout(); router.push('/login') }
         <div style="font-weight:600;font-size:15px">{{ title }}</div>
         <div class="row">
           <el-tag size="small" :type="auth.isAdmin ? 'danger' : 'info'">{{ auth.isAdmin ? '管理员' : '开发人员' }}</el-tag>
-          <span class="muted small">{{ auth.user?.username }}</span>
+          <el-button size="small" text @click="router.push('/profile')">{{ auth.user?.username }}</el-button>
           <el-button size="small" text @click="logout">退出</el-button>
         </div>
       </el-header>

@@ -6,7 +6,7 @@ import { useAuth } from '../stores'
 
 const auth = useAuth()
 const router = useRouter()
-const form = ref({ username: 'admin', password: 'admin123' })
+const form = ref({ username: '', password: '' })
 const loading = ref(false)
 
 async function submit() {
@@ -35,7 +35,6 @@ async function submit() {
         </el-form-item>
         <el-button type="primary" size="large" class="submit" :loading="loading" @click="submit">登 录</el-button>
       </el-form>
-      <p class="small muted mt16">默认账号 admin / admin123（首次部署后请修改）</p>
     </div>
   </div>
 </template>

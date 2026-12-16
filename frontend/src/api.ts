@@ -34,6 +34,7 @@ export const api = {
     simple: () => get<Pick<User, 'id' | 'username' | 'role'>[]>('/api/users/simple'),
     list: () => get<User[]>('/api/users'),
     create: (username: string, password: string, role: string) => post<User>('/api/users', { username, password, role }),
+    update: (id: number, data: { username?: string; password?: string; old_password?: string }) => put<User>(`/api/users/${id}`, data),
     remove: (id: number) => del(`/api/users/${id}`),
     role: (id: number, role: string) => put(`/api/users/${id}/role`, { role }),
   },

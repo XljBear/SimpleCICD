@@ -2,7 +2,6 @@ package main
 
 import (
 	"flag"
-	"fmt"
 	"log"
 	"net/http"
 
@@ -48,7 +47,6 @@ func main() {
 	}
 
 	log.Printf("CI/CD 服务已启动: http://0.0.0.0%s (数据目录: %s)", *addr, *data)
-	fmt.Println("默认管理员:", *adminUser, "/", *adminPass, "（请登录后尽快修改密码或新建管理员）")
 	server := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(),

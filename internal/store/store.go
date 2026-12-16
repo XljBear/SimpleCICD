@@ -279,6 +279,17 @@ func (s *Store) SetUserRole(id int64, role string) error {
 	_, err := s.Exec(`UPDATE users SET role=? WHERE id=?`, role, id)
 	return err
 }
+// UpdateUser 更新用户名和/或密码哈希；空字符串表示保持原值。
+func (s *Store) UpdateUser(id int64, username, hash string) error {
+	sets := []string{}
+	args := []any{}
+	if username != "" { sets = append(sets, `username=?`); args = append(args, username) }
+	if hash != "" { sets = append(sets, `password_hash=?`); args = append(args, hash) }
+	if len(sets) == 0 { return nil }
+	args = append(args, id)
+	_, err := s.Exec(`UPDATE users SET `+strings.Join(sets, ",")+` WHERE id=?`, args...)
+	return err
+}
 func (s *Store) CountUsers() int {
 	var n int
 	_ = s.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)

@@ -41,6 +41,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/users/simple", s.authn(s.listUsersSimple))
 	mux.Handle("GET /api/users", s.admin(s.listUsers))
 	mux.Handle("POST /api/users", s.admin(s.createUser))
+	mux.Handle("PUT /api/users/{id}", s.authn(s.updateUser))
 	mux.Handle("DELETE /api/users/{id}", s.admin(s.deleteUser))
 	mux.Handle("PUT /api/users/{id}/role", s.admin(s.updateUserRole))
 
@@ -149,6 +150,40 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	id, err := s.ST.CreateUser(in.Username, hash, in.Role)
 	if err != nil { util.Fail(w, 400, "创建失败，用户名可能已存在"); return }
 	u, _ := s.ST.GetUserByID(id); util.OK(w, u)
+}
+func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
+	id := util.Int64(r.PathValue("id"))
+	me := auth.User(r)
+	if id <= 0 { util.Fail(w, 400, "无效用户"); return }
+	if id != me.ID && me.Role != "admin" { util.Fail(w, 403, "只能修改自己的账号"); return }
+	if _, err := s.ST.GetUserByID(id); err != nil { util.Fail(w, 404, "用户不存在"); return }
+
+	var in struct {
+		Username    string `json:"username"`
+		Password    string `json:"password"`
+		OldPassword string `json:"old_password"`
+	}
+	if err := util.Body(r, &in); err != nil { util.Fail(w, 400, "参数错误"); return }
+	in.Username = strings.TrimSpace(in.Username)
+	if in.Username == "" && in.Password == "" { util.Fail(w, 400, "没有需要修改的内容"); return }
+	if in.Password != "" && len(in.Password) < 6 { util.Fail(w, 400, "新密码至少 6 位"); return }
+	if id == me.ID && !auth.CheckPassword(me.PasswordHash, in.OldPassword) {
+		util.Fail(w, 400, "当前密码错误")
+		return
+	}
+
+	hash := ""
+	if in.Password != "" {
+		h, err := auth.HashPassword(in.Password)
+		if err != nil { util.Fail(w, 500, err.Error()); return }
+		hash = h
+	}
+	if err := s.ST.UpdateUser(id, in.Username, hash); err != nil {
+		util.Fail(w, 400, "更新失败，用户名可能已存在")
+		return
+	}
+	u, _ := s.ST.GetUserByID(id)
+	util.OK(w, u)
 }
 func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 	if util.Int64(r.PathValue("id")) == auth.User(r).ID { util.Fail(w, 400, "不能删除当前登录用户"); return }
