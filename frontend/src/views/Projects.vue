@@ -16,12 +16,20 @@ const dialog = ref(false)
 const editing = ref(false)
 const form = reactive<Partial<Project>>({})
 
-async function load() {
-  loading.value = true
+let loadingList = false
+async function load(silent = false) {
+  if (loadingList) return
+  loadingList = true
+  if (!silent) loading.value = true
   try {
     list.value = await api.projects.list()
     if (auth.isAdmin) keys.value = await api.keys.list()
-  } catch (e: any) { ElMessage.error(e.message) } finally { loading.value = false }
+  } catch (e: any) {
+    if (!silent) ElMessage.error(e.message)
+  } finally {
+    loadingList = false
+    if (!silent) loading.value = false
+  }
 }
 function blankDeploy() {
   return { deploy_path: '', container_name: '', deploy_type: 'run' as const, port_mappings: [], compose_file: 'docker-compose.yml', compose_service: '' }
@@ -68,6 +76,15 @@ function buildDot(p: Project) {
 // 每秒 tick，让「构建中」的已用时间实时跳动
 const now = ref(Date.now())
 let tickTimer: number | undefined
+let pollTimer: number | undefined
+function stopPolling() { if (pollTimer) { window.clearInterval(pollTimer); pollTimer = undefined } }
+function startPolling() {
+  stopPolling()
+  pollTimer = window.setInterval(() => {
+    if (document.visibilityState !== 'visible') return
+    void load(true)
+  }, 2000)
+}
 function parseTs(s?: string): number {
   if (!s) return 0
   const t = new Date(s.replace(' ', 'T')).getTime()
@@ -102,14 +119,18 @@ async function copyWebhook(p: Project) {
 onMounted(() => {
   load()
   tickTimer = window.setInterval(() => { now.value = Date.now() }, 1000)
+  startPolling()
 })
-onBeforeUnmount(() => { if (tickTimer) window.clearInterval(tickTimer) })
+onBeforeUnmount(() => {
+  if (tickTimer) window.clearInterval(tickTimer)
+  stopPolling()
+})
 </script>
 
 <template>
   <div class="page">
     <div class="page-head">
-      <div><h1>项目</h1><div class="desc">管理源码仓库、构建流水线与部署目标</div></div>
+      <div><h1>项目</h1><div class="desc">管理源码仓库、构建流水线与部署目标；构建状态每 2 秒自动刷新</div></div>
       <el-button v-if="auth.isAdmin" type="primary" @click="openCreate">+ 新建项目</el-button>
     </div>
 
