@@ -17,6 +17,11 @@ if [ "${SKIP_FRONTEND:-0}" != "1" ]; then
   npm --prefix "$ROOT/frontend" run build
 fi
 
+if [ ! -f "$ROOT/web/dist/index.html" ]; then
+  echo "错误: web/dist 不存在，请先执行 ./build.sh 构建前端" >&2
+  exit 1
+fi
+
 echo "==> 构建后端单文件程序（前端已 embed）"
 cd "$ROOT"
 "$GO_BIN" build -o cicd-server .

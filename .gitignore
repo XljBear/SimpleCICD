@@ -1,4 +1,5 @@
 # Go 构建产物
+/cicd
 /cicd-server
 *.exe
 *.test
@@ -14,8 +15,10 @@
 # 前端依赖与临时文件
 frontend/node_modules/
 frontend/dist/
-web/dist/
 frontend/tsconfig.tsbuildinfo
+
+# 前端编译产物，构建时由 build.sh 生成，不纳入版本控制
+/web/dist/
 
 # 环境变量与日志
 .env
@@ -25,6 +28,3 @@ frontend/tsconfig.tsbuildinfo
 .DS_Store
 .idea/
 .vscode/
-
-# 注意：web/dist 不要忽略。
-# 后端使用 go:embed 内嵌该目录，构建单文件程序时必须存在。

@@ -97,13 +97,13 @@
 ./build.sh
 ```
 
-如果前端已经构建好，只想重新编译后端：
+如果本地已有 `web/dist/`（例如刚完整构建过），只想重新编译后端：
 
 ```bash
 SKIP_FRONTEND=1 ./build.sh
 ```
 
-也可以直接构建后端；前提是 `web/dist/` 已存在：
+`web/dist/` 不纳入 git，新克隆仓库后必须先执行一次完整构建。只有在本地已生成 `web/dist/` 时，才可以直接执行：
 
 ```bash
 go build -o cicd-server .
@@ -190,7 +190,7 @@ POST http://<host>:<port>/api/webhook/<项目ID>
 
 - 所有数据默认保存在 `data/` 下。
 - `.gitignore` 已忽略 `data/`，避免数据库、SSH 密钥和工作区被提交。
-- `web/dist/` 不应忽略，因为后端编译时需要它进行 `go:embed`。
+- `web/dist/` 不纳入 git，由 `./build.sh` 构建前端时生成；后端通过 `go:embed` 使用该目录。
 - 升级或迁移时，请整体备份 `data/` 目录。
 
 ## 开发注意事项
