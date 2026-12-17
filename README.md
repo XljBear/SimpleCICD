@@ -38,6 +38,7 @@
   - Webhook 支持 GitHub 签名、GitLab Token、通用 Token 或请求体 secret
   - 实时查看步骤状态、输出日志、单步耗时和构建总耗时
   - 支持取消正在运行/排队的构建
+  - 脚本步骤跨平台执行：Linux/macOS 使用 `bash`，Windows 默认使用 `cmd.exe`
 
 - 镜像与部署
   - Docker 构建后自动打版本 Tag
@@ -145,6 +146,15 @@ admin / admin123
 -admin-user    初始管理员用户名，默认 admin
 -admin-pass    初始管理员密码，默认 admin123
 ```
+
+## 环境变量
+
+```text
+CICD_SHELL    覆盖 script 步骤使用的 shell，可选 bash / cmd / powershell。
+              不设置时按系统自动选择：Linux/macOS 用 bash，Windows 用 cmd.exe。
+```
+
+Windows 下会自动把常见 bash 写法转换为 `cmd.exe` 语法，例如 `export KEY=VALUE`、`mkdir -p`、`rm -rf`、`$VAR` / `${VAR}`。复杂 bash 脚本建议在非 Windows 机器执行，或设置 `CICD_SHELL=bash` 并确保系统已安装 Git Bash。
 
 ## Webhook 配置
 

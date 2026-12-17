@@ -241,7 +241,7 @@ onMounted(() => { loadServers(); load(); rebuildFlow() })
           <el-form-item label="工作目录"><el-input v-model="editing.working_dir" placeholder="留空为源码根目录" /></el-form-item>
           <el-form-item label="操作指令">
             <el-input v-model="editing.command" type="textarea" :rows="8" placeholder="npm install&#10;npm run build" class="mono" />
-            <div class="small muted mt8">支持多行，按顺序在同一个 shell 中执行；任意命令失败即中断流水线。</div>
+            <div class="small muted mt8">支持多行，按顺序在同一个 shell 中执行；Linux/macOS 使用 bash，Windows 默认使用 cmd.exe（可通过 CICD_SHELL 覆盖）。</div>
           </el-form-item>
         </template>
         <template v-if="editing.type === 'docker_build'">
