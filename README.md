@@ -35,7 +35,7 @@
 - 构建与日志
   - 支持手动触发和 Webhook 触发
   - 分支匹配、commit 去重
-  - Webhook 支持 GitHub 签名、GitLab Token、通用 Token 或请求体 secret
+  - Webhook 支持 GitHub 签名、GitLab Token、Gitee Token、通用 Token 或请求体 secret
   - 实时查看步骤状态、输出日志、单步耗时和构建总耗时
   - 支持取消正在运行/排队的构建
   - 脚本步骤跨平台执行：Linux/macOS 使用 `bash`，Windows 默认使用 `cmd.exe`
@@ -168,6 +168,7 @@ POST http://<host>:<port>/api/webhook/<项目ID>
 
 - GitHub：`X-Hub-Signature-256`
 - GitLab：`X-Gitlab-Token`
+- Gitee：`X-Gitee-Token`
 - 通用：`X-CICD-Token`
 - 通用 JSON：请求体中包含 `secret`
 

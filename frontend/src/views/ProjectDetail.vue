@@ -154,7 +154,7 @@ onMounted(load)
           <div><span>项目状态</span><code class="mono">{{ p.enabled ? '启用中' : '已停用（Webhook 不会触发构建）' }}</code></div>
           <div><span>SSH 私钥</span><code class="mono">{{ p.ssh_key_id ? '#' + p.ssh_key_id : '未使用' }}</code></div>
           <div><span>Webhook URL</span><code class="mono">{{ origin }}/api/webhook/{{ p.id }}</code></div>
-          <div><span>支持格式</span><code class="mono">GitHub X-Hub-Signature-256 / GitLab X-Gitlab-Token / X-CICD-Token / body.secret</code></div>
+          <div><span>支持格式</span><code class="mono">GitHub X-Hub-Signature-256 / GitLab X-Gitlab-Token / Gitee X-Gitee-Token / X-CICD-Token / body.secret</code></div>
         </div>
       </el-tab-pane>
     </el-tabs>
