@@ -1,6 +1,6 @@
 import type {
   ApiResp, Build,   DeployRecord, DeployServer, Member, Pipeline,
-  Project, SSHKey, Step, User, WorkspaceStats, CleanupResult, BuildVariable, Registry,
+  Project, SSHKey, Step, User, WorkspaceStats, CleanupResult, BuildVariable, Registry, ProjectVariable,
 } from './types'
 
 const TOKEN_KEY = 'cicd_token'
@@ -55,6 +55,11 @@ export const api = {
     members: (id: number) => get<Member[]>(`/api/projects/${id}/members`),
     addMember: (id: number, user_id: number, permission: string) => post(`/api/projects/${id}/members`, { user_id, permission }),
     removeMember: (id: number, uid: number) => del(`/api/projects/${id}/members/${uid}`),
+    variables: (id: number) => get<ProjectVariable[]>(`/api/projects/${id}/variables`),
+    saveVariable: (id: number, v: Partial<ProjectVariable>) => v.id
+      ? put<ProjectVariable>(`/api/projects/${id}/variables/${v.id}`, v)
+      : post<ProjectVariable>(`/api/projects/${id}/variables`, v),
+    removeVariable: (id: number, vid: number) => del(`/api/projects/${id}/variables/${vid}`),
   },
 
   pipelines: {

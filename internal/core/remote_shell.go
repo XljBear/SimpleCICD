@@ -53,7 +53,7 @@ func (e *Engine) runRemoteShell(ctx context.Context, s model.Step, b *model.Buil
 		return nil
 	}
 
-	vars := stepTemplateVars(b, p)
+	vars := e.stepTemplateVarsWithProject(b, p)
 	command := strings.TrimSpace(renderStepTemplate(s.Command, vars))
 	if command == "" {
 		return fmt.Errorf("未配置远程 Shell 指令")

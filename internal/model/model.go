@@ -66,6 +66,16 @@ type ProjectMember struct {
 	Username   string `json:"username,omitempty"`
 }
 
+// ProjectVariable 项目级自定义构建变量，构建时可通过 ${变量名} 引用。
+// name 只允许大写字母、数字和下划线，且不能与内置构建变量重名。
+type ProjectVariable struct {
+	ID        int64  `json:"id"`
+	ProjectID int64  `json:"project_id"`
+	Name      string `json:"name"`
+	Value     string `json:"value"`
+	CreatedAt string `json:"created_at"`
+}
+
 // Step 流水线中的一个步骤
 // type: script | docker_build | deploy | http_request | remote_shell
 type Step struct {

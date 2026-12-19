@@ -1,10 +1,33 @@
 package core
 
 import (
+	"fmt"
+	"regexp"
 	"strconv"
+	"strings"
 
 	"cicd/internal/model"
 )
+
+// 自定义变量名规则：以大写字母或下划线开头，只含大写字母、数字、下划线。
+var customVarNameRe = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+
+// ValidateCustomVariableName 校验项目自定义变量名：格式合法且不与内置变量冲突。
+func ValidateCustomVariableName(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("变量名不能为空")
+	}
+	if !customVarNameRe.MatchString(name) {
+		return fmt.Errorf("变量名只能包含大写字母、数字和下划线，且不能以数字开头")
+	}
+	for _, d := range buildVariableDefs {
+		if d.Name == name {
+			return fmt.Errorf("变量名 %s 与内置变量冲突", name)
+		}
+	}
+	return nil
+}
 
 // BuildVariable 描述一个可在流水线步骤中使用的构建变量。
 type BuildVariable struct {
@@ -46,6 +69,25 @@ func stepTemplateVars(b *model.Build, p *model.Project) map[string]string {
 	vars := make(map[string]string, len(buildVariableDefs))
 	for _, d := range buildVariableDefs {
 		vars[d.Name] = d.resolve(b, p)
+	}
+	return vars
+}
+
+// stepTemplateVarsWithProject 在内置变量基础上合并项目自定义变量。
+// 内置变量优先，避免自定义变量覆盖构建上下文；项目变量读取失败时不影响构建。
+func (e *Engine) stepTemplateVarsWithProject(b *model.Build, p *model.Project) map[string]string {
+	vars := stepTemplateVars(b, p)
+	if e == nil || e.Store == nil || p == nil {
+		return vars
+	}
+	list, err := e.Store.ListProjectVariables(p.ID)
+	if err != nil {
+		return vars
+	}
+	for _, v := range list {
+		if _, exists := vars[v.Name]; !exists {
+			vars[v.Name] = v.Value
+		}
 	}
 	return vars
 }

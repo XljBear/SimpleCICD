@@ -73,7 +73,7 @@ func (e *Engine) runSteps(ctx context.Context, steps []model.Step, p *model.Proj
 func (e *Engine) executeStep(ctx context.Context, step model.Step, p *model.Project, b *model.Build, ws, tag string, w *logWriter) (string, error) {
 	switch step.Type {
 	case "script":
-		vars := stepTemplateVars(b, p)
+		vars := e.stepTemplateVarsWithProject(b, p)
 		dir := renderStepTemplate(step.WorkingDir, vars)
 		command := renderStepTemplate(step.Command, vars)
 		return tag, e.runScript(ctx, dir, command, w)

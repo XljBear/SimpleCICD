@@ -12,7 +12,8 @@ import (
 	"cicd/internal/model"
 )
 
-var templateVarRe = regexp.MustCompile(`\$\{([A-Z_]+)\}`)
+// 变量名允许大写字母、数字和下划线（数字不能开头），与项目自定义变量命名规则一致。
+var templateVarRe = regexp.MustCompile(`\$\{([A-Z_][A-Z0-9_]*)\}`)
 
 // parseHeaders 解析每行 "Key: Value" 格式的请求头。
 func parseHeaders(raw string) (http.Header, error) {
@@ -59,7 +60,7 @@ func (e *Engine) runHTTPRequest(ctx context.Context, s model.Step, b *model.Buil
 		return fmt.Errorf("不支持的 HTTP 方法: %s", method)
 	}
 
-	vars := stepTemplateVars(b, p)
+	vars := e.stepTemplateVarsWithProject(b, p)
 	url := strings.TrimSpace(renderStepTemplate(s.URL, vars))
 	if url == "" {
 		return fmt.Errorf("未配置请求地址")

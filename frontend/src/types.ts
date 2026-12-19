@@ -24,6 +24,14 @@ export interface Registry {
   created_at: string
 }
 
+export interface ProjectVariable {
+  id: number
+  project_id: number
+  name: string
+  value: string
+  created_at: string
+}
+
 export interface Project {
   id: number
   name: string

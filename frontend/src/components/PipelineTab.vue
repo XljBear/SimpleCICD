@@ -9,7 +9,7 @@ import '@vue-flow/controls/dist/style.css'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, VideoPlay, Box, Promotion, Link, Plus, Monitor, Document, Upload } from '@element-plus/icons-vue'
 import { api, newStep } from '../api'
-import type { BuildVariable, DeployServer, Pipeline, Project, Registry, Step, StepType } from '../types'
+import type { BuildVariable, DeployServer, Pipeline, Project, ProjectVariable, Registry, Step, StepType } from '../types'
 
 const props = defineProps<{ project: Project }>()
 const emit = defineEmits<{ (e: 'built'): void }>()
@@ -36,13 +36,17 @@ async function loadRegistries() {
 // 构建变量查看
 const varsDialog = ref(false)
 const buildVariables = ref<BuildVariable[]>([])
+const projectVars = ref<ProjectVariable[]>([])
 const varsLoading = ref(false)
 async function openVariables() {
   varsDialog.value = true
-  if (buildVariables.value.length) return
+  if (buildVariables.value.length && projectVars.value.length) return
   varsLoading.value = true
-  try { buildVariables.value = await api.buildVariables() }
-  catch (e: any) { ElMessage.error(e.message) }
+  try {
+    const [builtin, custom] = await Promise.all([api.buildVariables(), api.projects.variables(props.project.id)])
+    buildVariables.value = builtin
+    projectVars.value = custom
+  } catch (e: any) { ElMessage.error(e.message) }
   finally { varsLoading.value = false }
 }
 async function copyVariable(name: string) {
@@ -495,6 +499,19 @@ onMounted(() => { loadServers(); loadRegistries(); load(); rebuildFlow(); rebuil
           <template #default="{ row }"><code class="var-example">{{ row.example }}</code></template>
         </el-table-column>
       </el-table>
+      <template v-if="projectVars.length">
+        <div class="vars-section-title mt16">项目自定义变量 <span class="muted small">（在项目「构建变量」页维护，内置变量同名时以内置为准）</span></div>
+        <el-table :data="projectVars" size="small" border class="mt8">
+          <el-table-column label="变量名" width="170">
+            <template #default="{ row }">
+              <el-button link type="primary" class="mono var-name" @click="copyVariable(row.name)">${{ row.name }}</el-button>
+            </template>
+          </el-table-column>
+          <el-table-column label="说明" min-width="220">
+            <template #default><span class="muted small">值在项目「构建变量」页维护，此处不展示</span></template>
+          </el-table-column>
+        </el-table>
+      </template>
       <div class="small muted mt16">未识别的变量会保持原样，仍交给 shell 处理（例如 <code>${HOME}</code>）。</div>
       <template #footer><el-button @click="varsDialog = false">关闭</el-button></template>
     </el-dialog>
@@ -559,6 +576,7 @@ onMounted(() => { loadServers(); loadRegistries(); load(); rebuildFlow(); rebuil
 :deep(.vue-flow__node) { cursor: default; }
 :deep(.vue-flow__controls-button) { background: #fff; border-bottom: 1px solid var(--border); }
 .vars-intro { font-size: 13px; line-height: 1.7; color: var(--muted); }
+.vars-section-title { font-size: 14px; font-weight: 650; color: var(--text); }
 .vars-intro code, .var-example { background: #f1f5f9; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
 .var-name { font-size: 13px; font-weight: 600; }
 .var-example { color: #0f172a; }

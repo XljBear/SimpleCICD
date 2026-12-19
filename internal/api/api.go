@@ -69,6 +69,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/projects/{projectID}/members", s.proj(2, s.setMember))
 	mux.Handle("DELETE /api/projects/{projectID}/members/{uid}", s.proj(2, s.removeMember))
 
+	mux.Handle("GET /api/projects/{projectID}/variables", s.proj(0, s.listProjectVariables))
+	mux.Handle("POST /api/projects/{projectID}/variables", s.proj(2, s.saveProjectVariable))
+	mux.Handle("PUT /api/projects/{projectID}/variables/{id}", s.proj(2, s.saveProjectVariable))
+	mux.Handle("DELETE /api/projects/{projectID}/variables/{id}", s.proj(2, s.deleteProjectVariable))
+
 	mux.Handle("GET /api/projects/{projectID}/pipelines", s.proj(0, s.listPipelines))
 	mux.Handle("POST /api/pipelines", s.authn(s.savePipeline))
 	mux.Handle("PUT /api/pipelines/{id}", s.authn(s.savePipeline))
@@ -275,6 +280,70 @@ func (s *Server) updateUserRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.ST.SetUserRole(util.Int64(r.PathValue("id")), in.Role); err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	util.OK(w, nil)
+}
+
+// ---------- project variables ----------
+
+func (s *Server) listProjectVariables(w http.ResponseWriter, r *http.Request) {
+	pid := util.Int64(r.PathValue("projectID"))
+	list, err := s.ST.ListProjectVariables(pid)
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	// 仅项目管理员及以上可查看变量值；其他成员只返回变量名，避免密钥类变量泄露。
+	u := auth.User(r)
+	if u == nil || s.ST.Can(u.ID, u.Role, pid) < 2 {
+		for i := range list {
+			list[i].Value = ""
+		}
+	}
+	util.OK(w, list)
+}
+
+func (s *Server) saveProjectVariable(w http.ResponseWriter, r *http.Request) {
+	var in model.ProjectVariable
+	if err := util.Body(r, &in); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
+	}
+	in.ProjectID = util.Int64(r.PathValue("projectID"))
+	if err := core.ValidateCustomVariableName(in.Name); err != nil {
+		util.Fail(w, 400, err.Error())
+		return
+	}
+	if in.ID > 0 {
+		old, err := s.ST.GetProjectVariable(in.ID)
+		if err != nil || old.ProjectID != in.ProjectID {
+			util.Fail(w, 404, "变量不存在")
+			return
+		}
+	}
+	id, err := s.ST.SaveProjectVariable(&in)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			util.Fail(w, 400, "变量名已存在")
+			return
+		}
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	v, _ := s.ST.GetProjectVariable(id)
+	util.OK(w, v)
+}
+
+func (s *Server) deleteProjectVariable(w http.ResponseWriter, r *http.Request) {
+	id := util.Int64(r.PathValue("id"))
+	pid := util.Int64(r.PathValue("projectID"))
+	if old, err := s.ST.GetProjectVariable(id); err != nil || old.ProjectID != pid {
+		util.Fail(w, 404, "变量不存在")
+		return
+	}
+	if err := s.ST.DeleteProjectVariable(id); err != nil {
 		util.Fail(w, 500, err.Error())
 		return
 	}

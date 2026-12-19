@@ -158,6 +158,14 @@ func (s *Store) migrate() error {
 			key TEXT PRIMARY KEY,
 			value TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS project_variables (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			project_id INTEGER NOT NULL,
+			name TEXT NOT NULL,
+			value TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL,
+			UNIQUE(project_id, name)
+		)`,
 		`CREATE TABLE IF NOT EXISTS registries (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			name TEXT NOT NULL,
@@ -323,6 +331,54 @@ func (s *Store) SaveRegistry(r *model.Registry) (int64, error) {
 
 func (s *Store) DeleteRegistry(id int64) error {
 	_, err := s.Exec(`DELETE FROM registries WHERE id=?`, id)
+	return err
+}
+
+// ---------- project variables ----------
+
+func (s *Store) ListProjectVariables(projectID int64) ([]model.ProjectVariable, error) {
+	rows, err := s.Query(`SELECT id,project_id,name,value,created_at FROM project_variables WHERE project_id=? ORDER BY name`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.ProjectVariable{}
+	for rows.Next() {
+		var v model.ProjectVariable
+		if err := rows.Scan(&v.ID, &v.ProjectID, &v.Name, &v.Value, &v.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetProjectVariable(id int64) (*model.ProjectVariable, error) {
+	var v model.ProjectVariable
+	err := s.QueryRow(`SELECT id,project_id,name,value,created_at FROM project_variables WHERE id=?`, id).
+		Scan(&v.ID, &v.ProjectID, &v.Name, &v.Value, &v.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
+func (s *Store) SaveProjectVariable(v *model.ProjectVariable) (int64, error) {
+	if v.ID > 0 {
+		_, err := s.Exec(`UPDATE project_variables SET name=?,value=? WHERE id=? AND project_id=?`,
+			v.Name, v.Value, v.ID, v.ProjectID)
+		return v.ID, err
+	}
+	res, err := s.Exec(`INSERT INTO project_variables(project_id,name,value,created_at) VALUES(?,?,?,?)`,
+		v.ProjectID, v.Name, v.Value, util.Now())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (s *Store) DeleteProjectVariable(id int64) error {
+	_, err := s.Exec(`DELETE FROM project_variables WHERE id=?`, id)
 	return err
 }
 

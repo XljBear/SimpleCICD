@@ -21,7 +21,7 @@ func (e *Engine) runRegistryPush(ctx context.Context, step model.Step, p *model.
 		return fmt.Errorf("镜像仓库 %s 已停用", reg.Name)
 	}
 
-	vars := stepTemplateVars(b, p)
+	vars := e.stepTemplateVarsWithProject(b, p)
 	// 源镜像：默认用本次构建的 tag
 	source := strings.TrimSpace(renderStepTemplate(step.SourceImage, vars))
 	source = strings.TrimPrefix(source, "docker://")
