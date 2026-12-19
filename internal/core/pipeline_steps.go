@@ -25,12 +25,16 @@ func appendStepPath(path []int, i int) []int {
 }
 
 // createBuildSteps 创建一组步骤的构建记录，prefix 用于区分主流水线和失败流水线。
-func (e *Engine) createBuildSteps(buildID int64, steps []model.Step, prefix []int, out map[string]int64) {
+func (e *Engine) createBuildSteps(buildID int64, steps []model.Step, prefix []int, out map[string]int64, red *redactor) {
 	for i, step := range steps {
 		path := appendStepPath(prefix, i)
+		desc := e.stepDesc(step)
+		if red != nil {
+			desc = red.Redact(desc)
+		}
 		id, err := e.Store.CreateBuildStep(&model.BuildStep{
 			BuildID: buildID, StepID: step.ID, Name: step.Name, Type: step.Type,
-			Status: "pending", Command: e.stepDesc(step),
+			Status: "pending", Command: desc,
 		})
 		if err == nil {
 			out[stepPathKey(path)] = id
@@ -39,7 +43,7 @@ func (e *Engine) createBuildSteps(buildID int64, steps []model.Step, prefix []in
 }
 
 // runSteps 顺序执行一组步骤，失败时立即返回由调用方决定是否执行失败流水线。
-func (e *Engine) runSteps(ctx context.Context, steps []model.Step, p *model.Project, b *model.Build, ws, tag string, ids map[string]int64, prefix []int) (string, bool, error) {
+func (e *Engine) runSteps(ctx context.Context, steps []model.Step, p *model.Project, b *model.Build, ws, tag string, ids map[string]int64, prefix []int, red *redactor) (string, bool, error) {
 	for i, step := range steps {
 		if ctx.Err() != nil {
 			return tag, false, ctx.Err()
@@ -51,7 +55,7 @@ func (e *Engine) runSteps(ctx context.Context, steps []model.Step, p *model.Proj
 		}
 
 		_ = e.Store.UpdateBuildStep(stID, "running", util.Now(), "")
-		w := &logWriter{st: e.Store, stepID: stID}
+		w := &logWriter{st: e.Store, stepID: stID, red: red}
 		w.Log("开始步骤: " + step.Name)
 
 		var stepErr error

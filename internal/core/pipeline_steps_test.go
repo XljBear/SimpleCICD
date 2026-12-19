@@ -46,15 +46,15 @@ func TestFailurePipelineSteps(t *testing.T) {
 
 	e := &Engine{Store: st}
 	mainIDs := map[string]int64{}
-	e.createBuildSteps(buildID, mainSteps, nil, mainIDs)
+	e.createBuildSteps(buildID, mainSteps, nil, mainIDs, nil)
 	failureIDs := map[string]int64{}
-	e.createBuildSteps(buildID, failureSteps, []int{-1}, failureIDs)
+	e.createBuildSteps(buildID, failureSteps, []int{-1}, failureIDs, nil)
 
-	_, failed, err := e.runSteps(context.Background(), mainSteps, p, b, t.TempDir(), "", mainIDs, nil)
+	_, failed, err := e.runSteps(context.Background(), mainSteps, p, b, t.TempDir(), "", mainIDs, nil, nil)
 	if err == nil || !failed {
 		t.Fatalf("主步骤失败应返回 failed=true，failed=%v err=%v", failed, err)
 	}
-	_, failureFailed, failureErr := e.runSteps(context.Background(), failureSteps, p, b, t.TempDir(), "", failureIDs, []int{-1})
+	_, failureFailed, failureErr := e.runSteps(context.Background(), failureSteps, p, b, t.TempDir(), "", failureIDs, []int{-1}, nil)
 	if failureErr != nil || failureFailed {
 		t.Fatalf("失败流水线应成功执行，failed=%v err=%v", failureFailed, failureErr)
 	}
@@ -104,9 +104,9 @@ func TestFailurePipelineItselfFails(t *testing.T) {
 	}
 	e := &Engine{Store: st}
 	failureIDs := map[string]int64{}
-	e.createBuildSteps(buildID, failureSteps, []int{-1}, failureIDs)
+	e.createBuildSteps(buildID, failureSteps, []int{-1}, failureIDs, nil)
 
-	_, failed, err := e.runSteps(context.Background(), failureSteps, p, b, t.TempDir(), "", failureIDs, []int{-1})
+	_, failed, err := e.runSteps(context.Background(), failureSteps, p, b, t.TempDir(), "", failureIDs, []int{-1}, nil)
 	if err == nil || !failed {
 		t.Fatalf("失败流水线自身失败应返回 failed=true，failed=%v err=%v", failed, err)
 	}

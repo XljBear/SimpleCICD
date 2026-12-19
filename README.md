@@ -227,6 +227,15 @@ curl -X POST https://example.com/notify -d "project=${PROJECT_NAME}"
 curl -H "X-Token: ${API_TOKEN}" https://example.com/deploy
 ```
 
+### 构建记录脱敏
+
+构建日志与部署记录在**写入数据库前**即做脱敏，避免明文凭证落库（升级前的历史记录在读取时也会兜底脱敏）：
+
+- Git 地址中的凭证：`https://user:token@host/repo` → `https://***@host/repo`
+- URL 查询参数中的敏感键：`token` / `access_token` / `api_key` / `key` / `secret` / `password` / `auth` / `signature` 等，值替换为 `******`
+- 部署日志中的服务器连接信息 `user@host:port` → `***@***:***`
+- 项目自定义变量值（长度 ≥ 6）：在日志中替换为 `******`，例如脚本 `echo ${API_TOKEN}` 的输出
+
 ## 网络请求步骤
 
 流水线中可以添加「网络请求」步骤，用于通知外部系统、触发审批或调用任意 HTTP API。

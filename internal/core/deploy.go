@@ -88,6 +88,7 @@ func (d *DeployService) Deploy(p *model.Project, b *model.Build, tag, operator s
 		return msg, nil
 	}
 	var summary strings.Builder
+	red := newRedactor(d.Store, p)
 	mode := "docker run"
 	if p.DeployType == "compose" {
 		mode = "docker compose"
@@ -99,8 +100,9 @@ func (d *DeployService) Deploy(p *model.Project, b *model.Build, tag, operator s
 		}
 		log(fmt.Sprintf("==== 部署到服务器 %s (%s@%s:%d, %s, 来源: %s) ====", s.Name, s.User, s.Host, s.Port, mode, sourceLabel))
 		out, err := d.deployOne(p, s, tag, imageSource, reg)
-		summary.WriteString(fmt.Sprintf("[%s] %s\n", s.Name, cut(out, 12000)))
-		log(cut(out, 12000))
+		safeOut := red.Redact(out)
+		summary.WriteString(fmt.Sprintf("[%s] %s\n", s.Name, cut(safeOut, 12000)))
+		log(cut(out, 12000)) // log 经 logWriter 再次脱敏，此处保持原样即可
 		status := "success"
 		if err != nil {
 			status = "failed"
@@ -108,10 +110,10 @@ func (d *DeployService) Deploy(p *model.Project, b *model.Build, tag, operator s
 		}
 		_, _ = d.Store.CreateRecord(&model.DeployRecord{
 			BuildID: b.ID, ProjectID: p.ID, ServerID: s.ID, ServerName: s.Name,
-			ImageTag: tag, Action: "deploy", Status: status, Operator: operator, Output: cut(out, 20000),
+			ImageTag: tag, Action: "deploy", Status: status, Operator: operator, Output: cut(safeOut, 20000),
 		})
 		if err != nil {
-			return summary.String(), fmt.Errorf("服务器 %s 部署失败: %w。%s", s.Name, err, out)
+			return summary.String(), fmt.Errorf("服务器 %s 部署失败: %w。%s", s.Name, err, safeOut)
 		}
 	}
 	return summary.String(), nil
@@ -175,9 +177,10 @@ docker ps --filter name=%s --format '{{.ID}} {{.Status}} {{.Ports}}'
 		status = "failed"
 		log("回滚失败: " + err.Error())
 	}
+	red := newRedactor(d.Store, p)
 	_, _ = d.Store.CreateRecord(&model.DeployRecord{
 		BuildID: rec.BuildID, ProjectID: rec.ProjectID, ServerID: srv.ID, ServerName: srv.Name,
-		ImageTag: rec.ImageTag, Action: "rollback", Status: status, Operator: operator, Output: out,
+		ImageTag: rec.ImageTag, Action: "rollback", Status: status, Operator: operator, Output: red.Redact(out),
 	})
 	if err != nil {
 		return out, err

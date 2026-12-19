@@ -779,6 +779,13 @@ func (s *Server) getBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b.Steps, _ = s.ST.ListBuildSteps(id)
+	// 历史记录兜底脱敏：写入时已处理，此处兼容升级前的明文数据
+	if p, err := s.ST.GetProject(b.ProjectID); err == nil {
+		for i := range b.Steps {
+			b.Steps[i].Command = core.RedactBuildText(b.Steps[i].Command, p, s.ST)
+			b.Steps[i].Output = core.RedactBuildText(b.Steps[i].Output, p, s.ST)
+		}
+	}
 	util.OK(w, b)
 }
 func (s *Server) cancelBuild(w http.ResponseWriter, r *http.Request) {
@@ -919,10 +926,16 @@ func (s *Server) deleteServer(w http.ResponseWriter, r *http.Request) {
 // ---------- records / rollback ----------
 
 func (s *Server) listRecords(w http.ResponseWriter, r *http.Request) {
-	v, err := s.ST.ListRecords(util.Int64(r.PathValue("projectID")), 0, 100)
+	pid := util.Int64(r.PathValue("projectID"))
+	v, err := s.ST.ListRecords(pid, 0, 100)
 	if err != nil {
 		util.Fail(w, 500, err.Error())
 		return
+	}
+	if p, err := s.ST.GetProject(pid); err == nil {
+		for i := range v {
+			v[i].Output = core.RedactBuildText(v[i].Output, p, s.ST)
+		}
 	}
 	util.OK(w, v)
 }
@@ -941,6 +954,9 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		util.Fail(w, 500, "回滚失败: "+err.Error()+"\n"+out)
 		return
+	}
+	if p, e := s.ST.GetProject(rec.ProjectID); e == nil {
+		out = core.RedactBuildText(out, p, s.ST)
 	}
 	util.OK(w, map[string]any{"message": "回滚完成", "output": out})
 }

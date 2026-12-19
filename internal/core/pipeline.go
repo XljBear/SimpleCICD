@@ -103,6 +103,7 @@ func (e *Engine) IsRunning(buildID int64) bool {
 type logWriter struct {
 	st     *store.Store
 	stepID int64
+	red    *redactor
 	buf    strings.Builder
 	mu     sync.Mutex
 }
@@ -122,7 +123,11 @@ func (w *logWriter) flush() {
 	if w.buf.Len() == 0 {
 		return
 	}
-	_ = w.st.AppendStepOutput(w.stepID, w.buf.String())
+	text := w.buf.String()
+	if w.red != nil {
+		text = w.red.Redact(text)
+	}
+	_ = w.st.AppendStepOutput(w.stepID, text)
 	w.buf.Reset()
 }
 func (w *logWriter) Log(s string) {
@@ -155,14 +160,17 @@ func (e *Engine) run(buildID int64) {
 	defer func() { cancel(); e.cancels.Delete(buildID) }()
 
 	_ = e.Store.UpdateBuildStatus(buildID, "running")
-	log := func(s string) { e.logOnly(buildID, s) }
+	// 脱敏器：构建日志/步骤命令在落库前清理凭证、敏感参数与项目变量值
+	red := newRedactor(e.Store, p)
+	log := func(s string) { e.logOnly(buildID, s, red) }
 
 	// ---- 自动步骤：拉取源码 ----
+	coCmd := red.Redact("git clone " + p.GitURL)
 	coID, _ := e.Store.CreateBuildStep(&model.BuildStep{
 		BuildID: buildID, StepID: "checkout", Name: "拉取源码", Type: "checkout",
-		Status: "running", Command: "git clone " + p.GitURL, StartedAt: util.Now(),
+		Status: "running", Command: coCmd, StartedAt: util.Now(),
 	})
-	cw := &logWriter{st: e.Store, stepID: coID}
+	cw := &logWriter{st: e.Store, stepID: coID, red: red}
 	ws, commit, err := e.Git.Checkout(ctx, p, buildID, b.Branch, cw.Log)
 	if commit != "" {
 		_ = e.Store.UpdateBuildResult(buildID, commit, b.ImageTag)
@@ -184,8 +192,8 @@ func (e *Engine) run(buildID int64) {
 
 	// 预先创建主流水线步骤的构建记录（pending）
 	stepIDs := map[string]int64{}
-	e.createBuildSteps(buildID, pipe.Steps, nil, stepIDs)
-	tag, failed, stepErr := e.runSteps(ctx, pipe.Steps, p, b, ws, tag, stepIDs, nil)
+	e.createBuildSteps(buildID, pipe.Steps, nil, stepIDs, red)
+	tag, failed, stepErr := e.runSteps(ctx, pipe.Steps, p, b, ws, tag, stepIDs, nil, red)
 	if stepErr != nil && ctx.Err() == nil {
 		log("ERROR: " + stepErr.Error())
 	}
@@ -199,8 +207,8 @@ func (e *Engine) run(buildID int64) {
 		if len(pipe.FailureSteps) > 0 && ctx.Err() == nil {
 			log("主流水线失败，执行失败流水线")
 			failureIDs := map[string]int64{}
-			e.createBuildSteps(buildID, pipe.FailureSteps, []int{-1}, failureIDs)
-			_, _, failureErr := e.runSteps(ctx, pipe.FailureSteps, p, b, ws, tag, failureIDs, []int{-1})
+			e.createBuildSteps(buildID, pipe.FailureSteps, []int{-1}, failureIDs, red)
+			_, _, failureErr := e.runSteps(ctx, pipe.FailureSteps, p, b, ws, tag, failureIDs, []int{-1}, red)
 			if failureErr != nil && ctx.Err() == nil {
 				log("失败流水线执行失败: " + failureErr.Error())
 			}
@@ -244,12 +252,12 @@ func (e *Engine) runScript(ctx context.Context, dir, command string, w *logWrite
 }
 
 // logOnly 往构建写一条不包含步骤的全局日志（复用一个隐藏步骤）
-func (e *Engine) logOnly(buildID int64, s string) {
+func (e *Engine) logOnly(buildID int64, s string, red *redactor) {
 	steps, err := e.Store.ListBuildSteps(buildID)
 	if err != nil || len(steps) == 0 {
 		return
 	}
-	w := &logWriter{st: e.Store, stepID: steps[len(steps)-1].ID}
+	w := &logWriter{st: e.Store, stepID: steps[len(steps)-1].ID, red: red}
 	w.Log(s)
 	w.Close()
 }
