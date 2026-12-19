@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import type { Build, Project } from '../types'
 
@@ -18,7 +18,15 @@ async function load() {
   if (!branch.value) branch.value = props.project.branch
 }
 async function trigger() {
-  await api.builds.trigger(props.project.id, undefined, branch.value || props.project.branch)
+  const target = branch.value || props.project.branch
+  try {
+    await ElMessageBox.confirm(
+      `确定手动触发项目「${props.project.name}」的构建吗？\n分支：${target}\n\n注意：同一项目正在运行的构建会被立即取消。`,
+      '二次确认',
+      { type: 'warning', confirmButtonText: '确认构建', cancelButtonText: '再想想' },
+    )
+  } catch { return }
+  await api.builds.trigger(props.project.id, undefined, target)
   ElMessage.success('构建已加入队列'); picking.value = false; load()
 }
 async function openDetail(b: Build) {

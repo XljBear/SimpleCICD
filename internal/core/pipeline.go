@@ -280,6 +280,12 @@ func (e *Engine) stepDesc(s model.Step) string {
 		return method + " " + s.URL
 	case "remote_shell":
 		return s.Command
+	case "registry_push":
+		target := s.TargetImage
+		if target == "" {
+			target = "项目镜像名"
+		}
+		return fmt.Sprintf("推送镜像到仓库: %s:%s", target, s.TargetTag)
 	case "docker_build":
 		return "docker build -f " + s.Dockerfile + " -t <image>:<tag> " + s.Context
 	case "deploy":

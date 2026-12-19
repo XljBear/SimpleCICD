@@ -1,6 +1,6 @@
 import type {
   ApiResp, Build,   DeployRecord, DeployServer, Member, Pipeline,
-  Project, SSHKey, Step, User, WorkspaceStats, CleanupResult, BuildVariable,
+  Project, SSHKey, Step, User, WorkspaceStats, CleanupResult, BuildVariable, Registry,
 } from './types'
 
 const TOKEN_KEY = 'cicd_token'
@@ -94,6 +94,14 @@ export const api = {
   },
 
   buildVariables: () => get<BuildVariable[]>('/api/build-variables'),
+
+  registries: {
+    list: () => get<Registry[]>('/api/registries'),
+    get: (id: number) => get<Registry>(`/api/registries/${id}`),
+    save: (r: Partial<Registry>) => r.id ? put<Registry>(`/api/registries/${r.id}`, r) : post<Registry>('/api/registries', r),
+    remove: (id: number) => del(`/api/registries/${id}`),
+    test: (data: { address: string; username: string; password: string }) => post<{ ok: boolean; message: string }>('/api/registries/test', data),
+  },
 }
 
 export function newStep(type: Step['type']): Step {
@@ -115,6 +123,15 @@ export function newStep(type: Step['type']): Step {
     base.command = ''
     base.working_dir = ''
     base.timeout = 30
+  }
+  if (type === 'registry_push') {
+    base.name = '推送镜像到仓库'
+    base.source_image = ''
+    base.target_image = ''
+    base.target_tag = ''
+  }
+  if (type === 'deploy') {
+    base.image_source = 'local'
   }
   return base
 }

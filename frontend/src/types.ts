@@ -13,6 +13,17 @@ export interface SSHKey {
   created_at: string
 }
 
+export interface Registry {
+  id: number
+  name: string
+  address: string
+  username: string
+  password?: string
+  namespace: string
+  enabled: boolean
+  created_at: string
+}
+
 export interface Project {
   id: number
   name: string
@@ -54,7 +65,7 @@ export interface Member {
   permission: 'view' | 'build' | 'manage'
 }
 
-export type StepType = 'script' | 'docker_build' | 'deploy' | 'http_request' | 'remote_shell'
+export type StepType = 'script' | 'docker_build' | 'deploy' | 'http_request' | 'remote_shell' | 'registry_push'
 
 export interface Step {
   id: string
@@ -71,6 +82,13 @@ export interface Step {
   body?: string
   timeout?: number
   expect_status?: number
+  // registry_push
+  registry_id?: number
+  source_image?: string
+  target_image?: string
+  target_tag?: string
+  // deploy 镜像来源
+  image_source?: 'local' | 'registry'
 }
 
 export interface Pipeline {

@@ -2,13 +2,13 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from '../stores'
-import { Folder, Key, User, Tools, Monitor } from '@element-plus/icons-vue'
+import { Folder, Key, User, Tools, Monitor, Box } from '@element-plus/icons-vue'
 
 const auth = useAuth()
 const router = useRouter()
 const route = useRoute()
 const title = computed(() => ({
-  projects: '项目', project: '项目详情', keys: 'SSH 密钥', users: '用户管理', maintenance: '系统维护', servers: '部署服务器', profile: '账号设置',
+  projects: '项目', project: '项目详情', keys: 'SSH 密钥', registries: '镜像仓库', users: '用户管理', maintenance: '系统维护', servers: '部署服务器', profile: '账号设置',
 }[String(route.name)] || 'CI/CD'))
 // el-menu 的 router 模式把 index 当路径用；项目详情页也高亮「项目」
 const activeMenu = computed(() => route.path.startsWith('/projects') ? '/' : route.path)
@@ -23,6 +23,7 @@ function logout() { auth.logout(); router.push('/login') }
       <el-menu :default-active="activeMenu" router class="menu" background-color="transparent" text-color="#cbd5e1" active-text-color="#fff">
         <el-menu-item index="/"><el-icon><Folder /></el-icon><span>项目</span></el-menu-item>
         <el-menu-item v-if="auth.isAdmin" index="/keys"><el-icon><Key /></el-icon><span>SSH 密钥</span></el-menu-item>
+        <el-menu-item v-if="auth.isAdmin" index="/registries"><el-icon><Box /></el-icon><span>镜像仓库</span></el-menu-item>
         <el-menu-item v-if="auth.isAdmin" index="/users"><el-icon><User /></el-icon><span>用户管理</span></el-menu-item>
         <el-menu-item index="/servers"><el-icon><Monitor /></el-icon><span>部署服务器</span></el-menu-item>
         <el-menu-item index="/maintenance"><el-icon><Tools /></el-icon><span>系统维护</span></el-menu-item>

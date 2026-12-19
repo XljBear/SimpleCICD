@@ -10,6 +10,7 @@ const routes = [
       { path: '', name: 'projects', component: () => import('./views/Projects.vue') },
       { path: 'projects/:id', name: 'project', component: () => import('./views/ProjectDetail.vue') },
       { path: 'keys', name: 'keys', component: () => import('./views/Keys.vue'), meta: { admin: true } },
+      { path: 'registries', name: 'registries', component: () => import('./views/Registries.vue'), meta: { admin: true } },
       { path: 'users', name: 'users', component: () => import('./views/Users.vue'), meta: { admin: true } },
       { path: 'maintenance', name: 'maintenance', component: () => import('./views/Maintenance.vue') },
       { path: 'servers', name: 'servers', component: () => import('./views/Servers.vue') },

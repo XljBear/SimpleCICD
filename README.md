@@ -27,7 +27,7 @@
   - 基于 Vue Flow
   - 每个项目一条流水线
   - 固定起始节点「拉取源码」
-  - 支持脚本、Docker 构建、部署节点、自定义网络请求、远程 Shell
+  - 支持脚本、Docker 构建、部署节点、自定义网络请求、远程 Shell、推送镜像到仓库
   - 支持拖动排序、节点编辑、删除步骤
   - 部署节点可选择目标服务器，不选则部署到项目下所有启用服务器
   - 某一步失败后流水线立即中断，后续步骤标记为跳过
@@ -44,7 +44,8 @@
 
 - 镜像与部署
   - Docker 构建后自动打版本 Tag
-  - 镜像通过 `docker save | SSH stdin | docker load` 流式传输，不依赖镜像仓库
+  - 镜像传输支持两种方式：本地 `docker save | SSH stdin | docker load`，或通过镜像仓库（先 push，远端再 `docker pull`）
+  - 可管理多个 Docker Registry，保存时密码加密存储，配置页可测试连接
   - BuildKit 权限异常时自动回退 legacy builder
   - 支持 `docker run` 和 `docker compose` 两种部署方式
   - 通过 `.env` 写入 `APP_IMAGE` 和 `IMAGE_TAG`
@@ -236,12 +237,31 @@ curl -X POST https://example.com/notify -d "project=${PROJECT_NAME}"
 - 每台服务器的输出会写入构建日志；任意一台执行失败即中断流水线
 - 构建取消或超时时会关闭 SSH 会话，中断远程命令
 
+## 镜像仓库与推送步骤
+
+左侧「镜像仓库」菜单可管理多个 Docker Registry（仅管理员）：
+
+- 配置项：名称、仓库地址（如 `registry.example.com:5000`，不含协议）、用户名、密码、命名空间、是否启用
+- 密码加密后存入数据库，列表与接口返回时对非管理员脱敏
+- 编辑时密码留空表示保留原密码；保存前可点「测试连接」用 `docker login` 验证凭证
+
+流水线新增「推送镜像到仓库」步骤：
+
+- 选择仓库，配置源镜像（留空用本次构建的镜像 tag）、目标镜像名（留空用项目镜像名）、目标 Tag（留空用构建 tag）
+- 最终推送地址 = `仓库地址 / 命名空间 / 目标镜像名 : 目标Tag`
+- 执行 `docker login` → `docker tag` → `docker push`，支持构建变量，构建取消时可中断
+
+部署节点可选择镜像来源：
+
+- **本地传输**（默认）：`docker save | SSH stdin | docker load`，无需仓库
+- **镜像仓库**：远端用仓库凭证 `docker login` 后 `docker pull`，需先执行「推送镜像到仓库」步骤，拉取地址与推送默认规则一致
+
 ## 部署说明
 
 部署节点执行时会：
 
 1. 连接目标服务器；
-2. 本机执行 `docker save <tag>`，通过 SSH  stdin 传给远端 `docker load`；
+2. 获取镜像：本地来源执行 `docker save <tag>` 经 SSH stdin 传给远端 `docker load`；仓库来源远端执行 `docker login` + `docker pull <tag>`；
 3. 在部署目录写入 `.env`，包含 `APP_IMAGE` 和 `IMAGE_TAG`；
 4. 按项目配置执行 `docker run` 或 `docker compose up -d --no-build`；
 5. 按系统设置的保留数量截断版本清单并删除更旧镜像（默认 7 个，可配置）；

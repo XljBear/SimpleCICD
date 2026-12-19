@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -44,6 +45,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/users/{id}", s.authn(s.updateUser))
 	mux.Handle("DELETE /api/users/{id}", s.admin(s.deleteUser))
 	mux.Handle("PUT /api/users/{id}/role", s.admin(s.updateUserRole))
+
+	mux.Handle("GET /api/registries", s.authn(s.listRegistries))
+	mux.Handle("GET /api/registries/{id}", s.authn(s.getRegistry))
+	mux.Handle("POST /api/registries", s.admin(s.saveRegistry))
+	mux.Handle("PUT /api/registries/{id}", s.admin(s.saveRegistry))
+	mux.Handle("DELETE /api/registries/{id}", s.admin(s.deleteRegistry))
+	mux.Handle("POST /api/registries/test", s.admin(s.testRegistry))
 
 	mux.Handle("GET /api/keys", s.authn(s.listKeys))
 	mux.Handle("POST /api/keys", s.admin(s.createKey))
@@ -271,6 +279,94 @@ func (s *Server) updateUserRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	util.OK(w, nil)
+}
+
+// ---------- registries ----------
+
+func maskRegistry(r *model.Registry) {
+	if r.Password != "" {
+		r.Password = "********"
+	}
+}
+
+func (s *Server) listRegistries(w http.ResponseWriter, r *http.Request) {
+	list, err := s.ST.ListRegistries()
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	// 列表统一脱敏密码（明文仅在单条 get 中返回给管理员）
+	for i := range list {
+		maskRegistry(&list[i])
+	}
+	util.OK(w, list)
+}
+
+func (s *Server) getRegistry(w http.ResponseWriter, r *http.Request) {
+	reg, err := s.ST.GetRegistry(util.Int64(r.PathValue("id")))
+	if err != nil {
+		util.Fail(w, 404, "镜像仓库不存在")
+		return
+	}
+	if auth.User(r).Role != "admin" {
+		maskRegistry(reg)
+	}
+	util.OK(w, reg)
+}
+
+func (s *Server) saveRegistry(w http.ResponseWriter, r *http.Request) {
+	var in model.Registry
+	if err := util.Body(r, &in); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
+	}
+	if in.Name == "" || in.Address == "" {
+		util.Fail(w, 400, "名称和仓库地址不能为空")
+		return
+	}
+	// 更新时密码留空表示保留原密码
+	if in.ID > 0 && in.Password == "" {
+		if old, err := s.ST.GetRegistry(in.ID); err == nil {
+			in.Password = old.Password
+		}
+	}
+	id, err := s.ST.SaveRegistry(&in)
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	reg, _ := s.ST.GetRegistry(id)
+	if reg != nil {
+		maskRegistry(reg)
+	}
+	util.OK(w, reg)
+}
+
+func (s *Server) deleteRegistry(w http.ResponseWriter, r *http.Request) {
+	if err := s.ST.DeleteRegistry(util.Int64(r.PathValue("id"))); err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	util.OK(w, nil)
+}
+
+// testRegistry 用 docker login 测试仓库连通性与凭证。
+func (s *Server) testRegistry(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Address  string `json:"address"`
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := util.Body(r, &in); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
+	}
+	out, err := s.Engine.Docker.RegistryLogin(context.Background(), in.Address, in.Username, in.Password)
+	if err != nil {
+		util.Fail(w, 400, "连接失败: "+err.Error()+"\n"+out)
+		return
+	}
+	util.OK(w, map[string]any{"ok": true, "message": "连接成功", "output": out})
 }
 
 // ---------- ssh keys ----------

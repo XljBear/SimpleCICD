@@ -158,6 +158,16 @@ func (s *Store) migrate() error {
 			key TEXT PRIMARY KEY,
 			value TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS registries (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT NOT NULL,
+			address TEXT NOT NULL,
+			username TEXT NOT NULL DEFAULT '',
+			password TEXT NOT NULL DEFAULT '',
+			namespace TEXT NOT NULL DEFAULT '',
+			enabled INTEGER NOT NULL DEFAULT 1,
+			created_at TEXT NOT NULL
+		)`,
 		`CREATE INDEX IF NOT EXISTS idx_members_user ON project_members(user_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_builds_project ON builds(project_id, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_steps_build ON build_steps(build_id, id)`,
@@ -248,6 +258,71 @@ func (s *Store) GetSetting(key string) string {
 func (s *Store) SetSetting(key, value string) error {
 	_, err := s.Exec(`INSERT INTO settings(key,value) VALUES(?,?)
 		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
+	return err
+}
+
+// ---------- registries ----------
+
+func scanRegistry(sc interface{ Scan(...any) error }) (*model.Registry, error) {
+	r := &model.Registry{}
+	var enabled int
+	err := sc.Scan(&r.ID, &r.Name, &r.Address, &r.Username, &r.Password, &r.Namespace, &enabled, &r.CreatedAt)
+	r.Enabled = enabled == 1
+	r.Password = util.DecryptSecret(r.Password)
+	return r, err
+}
+
+func (s *Store) ListRegistries() ([]model.Registry, error) {
+	rows, err := s.Query(`SELECT id,name,address,username,password,namespace,enabled,created_at FROM registries ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.Registry{}
+	for rows.Next() {
+		r, err := scanRegistry(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetRegistry(id int64) (*model.Registry, error) {
+	return scanRegistry(s.QueryRow(`SELECT id,name,address,username,password,namespace,enabled,created_at FROM registries WHERE id=?`, id))
+}
+
+func (s *Store) SaveRegistry(r *model.Registry) (int64, error) {
+	enc, err := util.EncryptSecret(r.Password)
+	if err != nil {
+		return 0, err
+	}
+	e := 0
+	if r.Enabled {
+		e = 1
+	}
+	if r.ID > 0 {
+		// 密码留空表示不修改已有密码
+		if r.Password == "" {
+			_, err = s.Exec(`UPDATE registries SET name=?,address=?,username=?,namespace=?,enabled=? WHERE id=?`,
+				r.Name, r.Address, r.Username, r.Namespace, e, r.ID)
+			return r.ID, err
+		}
+		_, err = s.Exec(`UPDATE registries SET name=?,address=?,username=?,password=?,namespace=?,enabled=? WHERE id=?`,
+			r.Name, r.Address, r.Username, enc, r.Namespace, e, r.ID)
+		return r.ID, err
+	}
+	res, err := s.Exec(`INSERT INTO registries(name,address,username,password,namespace,enabled,created_at) VALUES(?,?,?,?,?,?,?)`,
+		r.Name, r.Address, r.Username, enc, r.Namespace, e, util.Now())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (s *Store) DeleteRegistry(id int64) error {
+	_, err := s.Exec(`DELETE FROM registries WHERE id=?`, id)
 	return err
 }
 

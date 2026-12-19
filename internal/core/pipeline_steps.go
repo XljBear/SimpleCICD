@@ -86,11 +86,44 @@ func (e *Engine) executeStep(ctx context.Context, step model.Step, p *model.Proj
 		return tag, e.runHTTPRequest(ctx, step, b, p, w.Log)
 	case "remote_shell":
 		return tag, e.runRemoteShell(ctx, step, b, p, w.Log)
+	case "registry_push":
+		return tag, e.runRegistryPush(ctx, step, p, b, tag, w.Log)
 	case "deploy":
 		if tag == "" {
 			return tag, fmt.Errorf("没有可用的镜像 tag，请先配置并执行 docker_build 步骤")
 		}
-		_, err := e.Deploy.Deploy(p, b, tag, b.Operator, step.ServerIDs, w.Log)
+		// 镜像来源：默认本地 docker save/load；registry 模式远端登录并拉取
+		var reg *model.Registry
+		var deployTag = tag
+		if step.ImageSource == "registry" {
+			if step.RegistryID <= 0 {
+				return tag, fmt.Errorf("请为部署步骤选择镜像仓库")
+			}
+			r, err := e.Store.GetRegistry(step.RegistryID)
+			if err != nil {
+				return tag, fmt.Errorf("镜像仓库不存在: %w", err)
+			}
+			if !r.Enabled {
+				return tag, fmt.Errorf("镜像仓库 %s 已停用", r.Name)
+			}
+			reg = r
+			// 拉取地址与推送默认规则一致：address/namespace/project.image_name:tag
+			parts := []string{strings.TrimRight(reg.Address, "/")}
+			if ns := strings.Trim(strings.TrimSpace(reg.Namespace), "/"); ns != "" {
+				parts = append(parts, ns)
+			}
+			name := strings.TrimSpace(p.ImageName)
+			if name == "" {
+				name = strings.TrimSpace(p.Name)
+			}
+			parts = append(parts, strings.Trim(strings.ToLower(name), "/"))
+			tagPart := tag
+			if i := strings.LastIndex(tag, ":"); i > 0 && !strings.Contains(tag[i:], "/") {
+				tagPart = tag[i+1:]
+			}
+			deployTag = strings.Join(parts, "/") + ":" + tagPart
+		}
+		_, err := e.Deploy.Deploy(p, b, deployTag, b.Operator, step.ServerIDs, step.ImageSource, reg, w.Log)
 		return tag, err
 	default:
 		return tag, fmt.Errorf("未知步骤类型: %s", step.Type)

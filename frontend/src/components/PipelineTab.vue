@@ -6,10 +6,10 @@ import { Controls } from '@vue-flow/controls'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
-import { ElMessage } from 'element-plus'
-import { Delete, VideoPlay, Box, Promotion, Link, Plus, Monitor, Document } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Delete, VideoPlay, Box, Promotion, Link, Plus, Monitor, Document, Upload } from '@element-plus/icons-vue'
 import { api, newStep } from '../api'
-import type { BuildVariable, DeployServer, Pipeline, Project, Step, StepType } from '../types'
+import type { BuildVariable, DeployServer, Pipeline, Project, Registry, Step, StepType } from '../types'
 
 const props = defineProps<{ project: Project }>()
 const emit = defineEmits<{ (e: 'built'): void }>()
@@ -26,6 +26,12 @@ const editing = ref<Step | null>(null)
 const addDialog = ref(false)
 const canManage = computed(() => (props.project.my_permission ?? -1) >= 2)
 const servers = ref<DeployServer[]>([])
+const registries = ref<Registry[]>([])
+
+async function loadRegistries() {
+  try { registries.value = (await api.registries.list()).filter(r => r.enabled) }
+  catch { registries.value = [] }
+}
 
 // 构建变量查看
 const varsDialog = ref(false)
@@ -52,6 +58,7 @@ const stepOptions = [
   { type: 'script' as StepType, title: '执行脚本', desc: '在源码目录执行 Shell 命令，如 npm install、go test', icon: VideoPlay, cls: 'script' },
   { type: 'docker_build' as StepType, title: '构建 Docker 镜像', desc: 'docker build 并打上版本 tag，需先配置项目镜像名称', icon: Box, cls: 'docker' },
   { type: 'deploy' as StepType, title: '部署到服务器', desc: '通过 SSH 分发镜像并重启容器，自动保留最近的历史版本', icon: Promotion, cls: 'deploy' },
+  { type: 'registry_push' as StepType, title: '推送镜像到仓库', desc: 'docker tag + push，将镜像推送到 Docker Registry', icon: Upload, cls: 'registry' },
   { type: 'http_request' as StepType, title: '网络请求', desc: '调用自定义 HTTP 接口，可用于通知、审批或触发外部系统', icon: Link, cls: 'http' },
   { type: 'remote_shell' as StepType, title: '远程 Shell', desc: '在部署服务器上执行 Shell 命令，可用变量和 SSH 配置', icon: Monitor, cls: 'remote' },
 ]
@@ -72,7 +79,12 @@ const { fitView: fitMain } = useVueFlow(MAIN_FLOW_ID)
 const { fitView: fitFailure } = useVueFlow(FAILURE_FLOW_ID)
 
 async function load(keepId?: number) {
-  pipelines.value = await api.pipelines.list(props.project.id)
+  // 旧数据里未选择仓库时可能保存为 0，会导致下拉框显示「0」而不是占位文字
+  pipelines.value = (await api.pipelines.list(props.project.id)).map(p => ({
+    ...p,
+    steps: (p.steps || []).map(s => ({ ...s, registry_id: s.registry_id || undefined })),
+    failure_steps: (p.failure_steps || []).map(s => ({ ...s, registry_id: s.registry_id || undefined })),
+  }))
   if (keepId) current.value = pipelines.value.find(x => x.id === keepId) || pipelines.value[0] || null
   else current.value = pipelines.value[0] || null
   resetDraft()
@@ -102,6 +114,13 @@ async function save() {
 }
 async function build() {
   if (!current.value) { ElMessage.warning('请先创建并保存流水线'); return }
+  try {
+    await ElMessageBox.confirm(
+      `确定手动触发项目「${props.project.name}」的构建吗？\n分支：${props.project.branch}\n\n注意：同一项目正在运行的构建会被立即取消。`,
+      '二次确认',
+      { type: 'warning', confirmButtonText: '确认构建', cancelButtonText: '再想想' },
+    )
+  } catch { return }
   try {
     await api.builds.trigger(props.project.id, current.value.id)
     ElMessage.success('已触发构建'); emit('built')
@@ -138,6 +157,9 @@ function confirmStep() {
     if (!(editing.value.command || '').trim()) { ElMessage.warning('请填写远程 Shell 指令'); return }
     editing.value.timeout = editing.value.timeout || 30
   }
+  if (editing.value.type === 'registry_push') {
+    if (!editing.value.registry_id) { ElMessage.warning('请选择镜像仓库'); return }
+  }
   const target = editFailureIndex.value >= 0 ? failureDraft.value : draft.value
   target[editIndex.value] = editing.value
   editing.value = null
@@ -147,11 +169,15 @@ function removeStep(i: number, failure = false) {
   target.splice(i, 1)
 }
 function typeInfo(t: StepType) {
-  return { script: ['脚本', '#2563eb'], docker_build: ['Docker 构建', '#7c3aed'], deploy: ['部署', '#0891b2'], http_request: ['网络请求', '#059669'], remote_shell: ['远程 Shell', '#ea580c'] }[t]
+  return { script: ['脚本', '#2563eb'], docker_build: ['Docker 构建', '#7c3aed'], deploy: ['部署', '#0891b2'], registry_push: ['推送仓库', '#0d9488'], http_request: ['网络请求', '#059669'], remote_shell: ['远程 Shell', '#ea580c'] }[t]
 }
 function desc(s: Step) {
   if (s.type === 'script') return s.command || '（未配置指令）'
   if (s.type === 'docker_build') return `Dockerfile: ${s.dockerfile || 'Dockerfile'}\n上下文: ${s.context || '.'}`
+  if (s.type === 'registry_push') {
+    const reg = registries.value.find(r => r.id === s.registry_id)
+    return `${reg ? reg.name : '未选择仓库'}\n目标: ${s.target_image || props.project.image_name || props.project.name}:${s.target_tag || '构建tag'}`
+  }
   if (s.type === 'http_request') return `${s.method || 'GET'} ${s.url || '（未配置地址）'}\n期望状态: ${s.expect_status || '2xx'}`
   if (s.type === 'remote_shell') {
     const ids = s.server_ids || []
@@ -243,7 +269,7 @@ function onNodeClick({ node }: any, flow: 'main' | 'failure') {
   else if (data?.kind === 'step') editStep(data.index, flow === 'failure')
 }
 watch([draft, failureDraft, canManage, () => props.project.branch], () => { rebuildFlow(); rebuildFailureFlow() }, { deep: true })
-onMounted(() => { loadServers(); load(); rebuildFlow(); rebuildFailureFlow() })
+onMounted(() => { loadServers(); loadRegistries(); load(); rebuildFlow(); rebuildFailureFlow() })
 </script>
 
 <template>
@@ -369,6 +395,7 @@ onMounted(() => { loadServers(); load(); rebuildFlow(); rebuildFailureFlow() })
             <el-option label="部署" value="deploy" />
             <el-option label="网络请求" value="http_request" />
             <el-option label="远程 Shell" value="remote_shell" />
+            <el-option label="推送镜像到仓库" value="registry_push" />
           </el-select>
         </el-form-item>
         <template v-if="editing.type === 'script'">
@@ -411,12 +438,43 @@ onMounted(() => { loadServers(); load(); rebuildFlow(); rebuildFailureFlow() })
           <el-alert type="info" :closable="false" title="支持构建变量，点击「构建变量」查看全部。" />
         </template>
         <template v-if="editing.type === 'deploy'">
+          <el-form-item label="镜像来源">
+            <el-radio-group v-model="editing.image_source">
+              <el-radio value="local">本地传输（docker save / load）</el-radio>
+              <el-radio value="registry">镜像仓库（远端 docker pull）</el-radio>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item v-if="editing.image_source === 'registry'" label="镜像仓库">
+            <el-select v-model="editing.registry_id" placeholder="选择仓库" style="width:100%">
+              <el-option v-for="r in registries" :key="r.id" :label="r.name + ' (' + r.address + ')'" :value="r.id" />
+            </el-select>
+            <div class="small muted mt8">远端服务器会用该仓库凭证登录并拉取镜像，需先执行「推送镜像到仓库」步骤。</div>
+          </el-form-item>
           <el-form-item label="目标服务器">
             <el-select v-model="editing.server_ids" multiple collapse-tags collapse-tags-tooltip placeholder="全部启用的服务器" style="width:100%">
               <el-option v-for="s in servers" :key="s.id" :label="s.name + (s.enabled ? '' : '（已停用）')" :value="s.id" />
             </el-select>
           </el-form-item>
           <el-alert type="info" :closable="false" title="镜像会分发到所选服务器，保留版本数可在「系统维护」中配置，并可在「历史版本 / 回滚」中快速回退。" />
+        </template>
+        <template v-if="editing.type === 'registry_push'">
+          <el-form-item label="镜像仓库">
+            <el-select v-model="editing.registry_id" placeholder="选择仓库" style="width:100%">
+              <el-option v-for="r in registries" :key="r.id" :label="r.name + ' (' + r.address + ')'" :value="r.id" />
+            </el-select>
+            <div v-if="!registries.length" class="small muted mt8">暂无启用的仓库，请先在左侧「镜像仓库」中添加。</div>
+          </el-form-item>
+          <el-form-item label="源镜像">
+            <el-input v-model="editing.source_image" placeholder="留空使用本次构建的镜像 tag" />
+            <div class="small muted mt8">留空则用前面 docker_build 步骤产出的镜像；也可填写完整镜像名。</div>
+          </el-form-item>
+          <el-form-item label="目标镜像名">
+            <el-input v-model="editing.target_image" placeholder="留空使用项目镜像名" />
+          </el-form-item>
+          <el-form-item label="目标 Tag">
+            <el-input v-model="editing.target_tag" placeholder="留空使用构建 tag" />
+          </el-form-item>
+          <el-alert type="info" :closable="false" title="最终推送地址 = 仓库地址 / 命名空间 / 目标镜像名 : 目标Tag。支持构建变量。" />
         </template>
       </el-form>
       <template #footer><el-button @click="editing = null">取消</el-button><el-button type="primary" @click="confirmStep">确定</el-button></template>
@@ -490,6 +548,7 @@ onMounted(() => { loadServers(); load(); rebuildFlow(); rebuildFailureFlow() })
 .add-step-card--deploy .add-step-icon { background: linear-gradient(135deg, #22d3ee, #0891b2); }
 .add-step-card--http .add-step-icon { background: linear-gradient(135deg, #34d399, #059669); }
 .add-step-card--remote .add-step-icon { background: linear-gradient(135deg, #fb923c, #ea580c); }
+.add-step-card--registry .add-step-icon { background: linear-gradient(135deg, #2dd4bf, #0d9488); }
 .add-step-text { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding-right: 16px; }
 .add-step-title { font-size: 14px; font-weight: 700; color: #0f172a; }
 .add-step-desc { font-size: 12px; line-height: 1.5; color: var(--muted); }

@@ -61,7 +61,7 @@ type DeployService struct {
 
 // Deploy 将镜像部署到项目服务器，并返回汇总日志。
 // serverIDs 为空时部署到所有启用的服务器；非空时只部署到指定 ID 且仍启用的服务器。
-func (d *DeployService) Deploy(p *model.Project, b *model.Build, tag, operator string, serverIDs []int64, log func(string)) (string, error) {
+func (d *DeployService) Deploy(p *model.Project, b *model.Build, tag, operator string, serverIDs []int64, imageSource string, reg *model.Registry, log func(string)) (string, error) {
 	servers, err := d.Store.ListServers(p.ID)
 	if err != nil {
 		return "", err
@@ -93,8 +93,12 @@ func (d *DeployService) Deploy(p *model.Project, b *model.Build, tag, operator s
 		mode = "docker compose"
 	}
 	for _, s := range enabled {
-		log(fmt.Sprintf("==== 部署到服务器 %s (%s@%s:%d, %s) ====", s.Name, s.User, s.Host, s.Port, mode))
-		out, err := d.deployOne(p, s, tag)
+		sourceLabel := "本地镜像"
+		if imageSource == "registry" {
+			sourceLabel = "镜像仓库"
+		}
+		log(fmt.Sprintf("==== 部署到服务器 %s (%s@%s:%d, %s, 来源: %s) ====", s.Name, s.User, s.Host, s.Port, mode, sourceLabel))
+		out, err := d.deployOne(p, s, tag, imageSource, reg)
 		summary.WriteString(fmt.Sprintf("[%s] %s\n", s.Name, cut(out, 12000)))
 		log(cut(out, 12000))
 		status := "success"
@@ -181,8 +185,8 @@ docker ps --filter name=%s --format '{{.ID}} {{.Status}} {{.Ports}}'
 	return out, nil
 }
 
-// deployOne: 建立连接 -> 传输镜像 -> 远端运行 -> 清理超过 7 个的旧版本
-func (d *DeployService) deployOne(p *model.Project, s model.DeployServer, tag string) (string, error) {
+// deployOne: 建立连接 -> 获取镜像(本地传输或仓库拉取) -> 远端运行 -> 版本保留
+func (d *DeployService) deployOne(p *model.Project, s model.DeployServer, tag, imageSource string, reg *model.Registry) (string, error) {
 	client, err := d.sshClient(p, s)
 	if err != nil {
 		return "", err
@@ -192,13 +196,32 @@ func (d *DeployService) deployOne(p *model.Project, s model.DeployServer, tag st
 	var buf bytes.Buffer
 	buf.WriteString("已连接到 " + s.Host + "\n")
 
-	// 1) docker save | 远程 docker load，不依赖外部镜像仓库
-	if err := d.transferImage(client, tag, &buf); err != nil {
-		return buf.String(), fmt.Errorf("镜像传输失败: %w", err)
+	if imageSource == "registry" {
+		if reg == nil {
+			return buf.String(), fmt.Errorf("未配置镜像仓库")
+		}
+		// 远端登录仓库并拉取镜像
+		loginScript := ""
+		if reg.Username != "" {
+			loginScript = fmt.Sprintf("echo '%s' | docker login --username %s --password-stdin %s\n",
+				shQuote(reg.Password), shQuote(reg.Username), shQuote(reg.Address))
+		}
+		pullScript := loginScript + fmt.Sprintf("docker pull %s\n", shQuote(tag))
+		out, err := d.remote(client, pullScript)
+		buf.WriteString(out)
+		if err != nil {
+			return buf.String(), fmt.Errorf("从镜像仓库拉取失败: %w", err)
+		}
+		buf.WriteString("镜像已从仓库拉取到 " + s.Host + "\n")
+	} else {
+		// docker save | 远程 docker load，不依赖外部镜像仓库
+		if err := d.transferImage(client, tag, &buf); err != nil {
+			return buf.String(), fmt.Errorf("镜像传输失败: %w", err)
+		}
+		buf.WriteString("镜像已传输到 " + s.Host + "\n")
 	}
-	buf.WriteString("镜像已传输到 " + s.Host + "\n")
 
-	// 2) 远端运行 + 版本保留策略
+	// 远端运行 + 版本保留策略
 	script := d.remoteScript(p, s, tag)
 	out, err := d.remote(client, script)
 	buf.WriteString(out)

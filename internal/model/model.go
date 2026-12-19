@@ -86,6 +86,14 @@ type Step struct {
 	Body         string `json:"body,omitempty"`
 	Timeout      int    `json:"timeout,omitempty"`       // 秒，默认 30
 	ExpectStatus int    `json:"expect_status,omitempty"` // 0 表示接受 2xx
+
+	// registry_push: 推送镜像到镜像仓库
+	RegistryID  int64  `json:"registry_id,omitempty"`
+	SourceImage string `json:"source_image,omitempty"` // 源镜像，默认用本次构建的 image_tag
+	TargetImage string `json:"target_image,omitempty"` // 目标镜像名（不含 registry 地址和 tag），默认项目镜像名
+	TargetTag   string `json:"target_tag,omitempty"`   // 目标 tag，默认用构建 tag 的 tag 部分
+	// deploy: 镜像来源 local(docker save/load) | registry(远端 docker pull)
+	ImageSource string `json:"image_source,omitempty"`
 }
 
 // Pipeline 流水线定义
@@ -154,6 +162,18 @@ type DeployServer struct {
 	SSHKeyID   int64   `json:"ssh_key_id"`
 	Password   string  `json:"password,omitempty"`
 	Enabled    bool    `json:"enabled"`
+}
+
+// Registry 镜像仓库配置
+type Registry struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Address   string `json:"address"` // 如 registry.example.com:5000，不含协议
+	Username  string `json:"username"`
+	Password  string `json:"password,omitempty"` // 返回时脱敏，保存时传明文
+	Namespace string `json:"namespace"`          // 命名空间/组织，可为空
+	Enabled   bool   `json:"enabled"`
+	CreatedAt string `json:"created_at"`
 }
 
 // DeployRecord 部署/回滚记录
