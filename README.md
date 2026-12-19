@@ -182,6 +182,8 @@ POST http://<host>:<port>/api/webhook/<项目ID>
 - 通用：`X-CICD-Token`
 - 通用 JSON：请求体中包含 `secret`
 
+如果 Secret 疑似泄露，可在项目设置 → Webhook 配置中点击「重置」重新生成（需项目管理员权限）。重置后旧 Secret 立即失效，需同步更新 Git 平台侧的 Webhook Secret 配置，否则 Webhook 将停止触发。
+
 只有目标分支的 Push 事件才会触发构建；Gitee 的 Merge Request / Issue / Note / Tag Push 等非 Push 事件会被忽略。相同 commit 通过数据库唯一约束去重，并发重复请求也只会触发一次。停用的项目会忽略 Webhook。
 
 ## 失败流水线
