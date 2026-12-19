@@ -98,7 +98,7 @@ func (d *DeployService) Deploy(p *model.Project, b *model.Build, tag, operator s
 		if imageSource == "registry" {
 			sourceLabel = "镜像仓库"
 		}
-		log(fmt.Sprintf("==== 部署到服务器 %s (%s@%s:%d, %s, 来源: %s) ====", s.Name, s.User, s.Host, s.Port, mode, sourceLabel))
+		log(fmt.Sprintf("==== 部署到服务器 %s (%s, 来源: %s) ====", s.Name, mode, sourceLabel))
 		out, err := d.deployOne(p, s, tag, imageSource, reg)
 		safeOut := red.Redact(out)
 		summary.WriteString(fmt.Sprintf("[%s] %s\n", s.Name, cut(safeOut, 12000)))
@@ -197,7 +197,7 @@ func (d *DeployService) deployOne(p *model.Project, s model.DeployServer, tag, i
 	defer client.Close()
 
 	var buf bytes.Buffer
-	buf.WriteString("已连接到 " + s.Host + "\n")
+	buf.WriteString("已连接到 " + s.Name + "\n")
 
 	if imageSource == "registry" {
 		if reg == nil {
@@ -215,13 +215,13 @@ func (d *DeployService) deployOne(p *model.Project, s model.DeployServer, tag, i
 		if err != nil {
 			return buf.String(), fmt.Errorf("从镜像仓库拉取失败: %w", err)
 		}
-		buf.WriteString("镜像已从仓库拉取到 " + s.Host + "\n")
+		buf.WriteString("镜像已从仓库拉取到 " + s.Name + "\n")
 	} else {
 		// docker save | 远程 docker load，不依赖外部镜像仓库
 		if err := d.transferImage(client, tag, &buf); err != nil {
 			return buf.String(), fmt.Errorf("镜像传输失败: %w", err)
 		}
-		buf.WriteString("镜像已传输到 " + s.Host + "\n")
+		buf.WriteString("镜像已传输到 " + s.Name + "\n")
 	}
 
 	// 远端运行 + 版本保留策略

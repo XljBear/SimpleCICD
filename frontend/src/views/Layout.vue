@@ -25,8 +25,8 @@ function logout() { auth.logout(); router.push('/login') }
         <el-menu-item v-if="auth.isAdmin" index="/keys"><el-icon><Key /></el-icon><span>SSH 密钥</span></el-menu-item>
         <el-menu-item v-if="auth.isAdmin" index="/registries"><el-icon><Box /></el-icon><span>镜像仓库</span></el-menu-item>
         <el-menu-item v-if="auth.isAdmin" index="/users"><el-icon><User /></el-icon><span>用户管理</span></el-menu-item>
-        <el-menu-item index="/servers"><el-icon><Monitor /></el-icon><span>部署服务器</span></el-menu-item>
-        <el-menu-item index="/maintenance"><el-icon><Tools /></el-icon><span>系统维护</span></el-menu-item>
+        <el-menu-item v-if="auth.isAdmin" index="/servers"><el-icon><Monitor /></el-icon><span>部署服务器</span></el-menu-item>
+        <el-menu-item v-if="auth.isAdmin" index="/maintenance"><el-icon><Tools /></el-icon><span>系统维护</span></el-menu-item>
       </el-menu>
       <div class="aside-foot small">自托管 CI/CD</div>
     </el-aside>

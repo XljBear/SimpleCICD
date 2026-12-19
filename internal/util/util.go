@@ -38,6 +38,8 @@ type Claims struct {
 	Username string `json:"uname"`
 	Role     string `json:"role"`
 	Exp      int64  `json:"exp"`
+	// Pending2FA 为 true 表示这是两步验证中间令牌，仅可用于完成 2FA 校验，不能访问业务接口
+	Pending2FA bool `json:"p2fa,omitempty"`
 }
 
 func SignToken(c Claims, secret string) string {
@@ -88,7 +90,7 @@ type Resp struct {
 	Data    any    `json:"data,omitempty"`
 }
 
-func OK(w http.ResponseWriter, data any)    { JSON(w, 200, Resp{Code: 0, Message: "ok", Data: data}) }
+func OK(w http.ResponseWriter, data any) { JSON(w, 200, Resp{Code: 0, Message: "ok", Data: data}) }
 func Fail(w http.ResponseWriter, code int, msg string) {
 	JSON(w, code, Resp{Code: code, Message: msg})
 }

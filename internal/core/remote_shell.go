@@ -73,7 +73,7 @@ func (e *Engine) runRemoteShell(ctx context.Context, s model.Step, b *model.Buil
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		log(fmt.Sprintf("==== 远程执行服务器 %s (%s@%s:%d) ====", srv.Name, srv.User, srv.Host, srv.Port))
+		log(fmt.Sprintf("==== 远程执行服务器 %s ====", srv.Name))
 		log("$ " + script)
 		out, err := e.Deploy.runRemoteWithContext(ctx, p, srv, script, time.Duration(timeout)*time.Second)
 		log(cut(out, 12000))

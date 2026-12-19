@@ -35,10 +35,16 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("POST /api/auth/login", s.login)
+	mux.HandleFunc("POST /api/auth/login/2fa", s.login2FA)
 	mux.HandleFunc("POST /api/webhook/{id}", s.webhook)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) { util.OK(w, "ok") })
 
 	mux.Handle("GET /api/auth/me", s.authn(s.me))
+	mux.Handle("GET /api/me/2fa", s.authn(s.twoFAStatus))
+	mux.Handle("POST /api/me/2fa/setup", s.authn(s.twoFASetup))
+	mux.Handle("POST /api/me/2fa/enable", s.authn(s.twoFAEnable))
+	mux.Handle("POST /api/me/2fa/disable", s.authn(s.twoFADisable))
+	mux.Handle("POST /api/me/2fa/recovery", s.authn(s.twoFARegenerate))
 	mux.Handle("GET /api/users/simple", s.authn(s.listUsersSimple))
 	mux.Handle("GET /api/users", s.admin(s.listUsers))
 	mux.Handle("POST /api/users", s.admin(s.createUser))
@@ -85,15 +91,15 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/builds/{id}/cancel", s.authn(s.cancelBuild))
 
 	mux.Handle("GET /api/projects/{projectID}/servers", s.proj(0, s.listServers))
-	mux.Handle("GET /api/servers", s.authn(s.listAllServers))
-	mux.Handle("POST /api/servers", s.authn(s.saveServer))
-	mux.Handle("PUT /api/servers/{id}", s.authn(s.saveServer))
-	mux.Handle("DELETE /api/servers/{id}", s.authn(s.deleteServer))
+	mux.Handle("GET /api/servers", s.admin(s.listAllServers))
+	mux.Handle("POST /api/servers", s.admin(s.saveServer))
+	mux.Handle("PUT /api/servers/{id}", s.admin(s.saveServer))
+	mux.Handle("DELETE /api/servers/{id}", s.admin(s.deleteServer))
 
 	mux.Handle("GET /api/projects/{projectID}/records", s.proj(0, s.listRecords))
 	mux.Handle("POST /api/records/{id}/rollback", s.authn(s.rollback))
 
-	mux.Handle("GET /api/workspaces/stats", s.authn(s.workspaceStats))
+	mux.Handle("GET /api/workspaces/stats", s.admin(s.workspaceStats))
 	mux.Handle("POST /api/workspaces/cleanup", s.admin(s.cleanupWorkspaces))
 	mux.Handle("POST /api/workspaces/clear", s.admin(s.clearWorkspaces))
 
@@ -140,13 +146,234 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		util.Fail(w, 401, "用户名或密码错误")
 		return
 	}
-	tok := util.SignToken(util.Claims{
+	// 开启了两步验证：先发一个短时中间令牌，客户端用它完成二次校验
+	if two, err := s.ST.Get2FA(u.ID); err == nil && two.Enabled {
+		pending := util.SignToken(util.Claims{
+			UserID: u.ID, Username: u.Username, Role: u.Role,
+			Exp: time.Now().Add(5 * time.Minute).Unix(), Pending2FA: true,
+		}, s.Cfg.JWTSecret)
+		util.OK(w, map[string]any{"two_factor_required": true, "token": pending})
+		return
+	}
+	tok := s.issueToken(u)
+	util.OK(w, map[string]any{"token": tok, "user": u})
+}
+
+// issueToken 签发正式的 7 天登录令牌。
+func (s *Server) issueToken(u *model.User) string {
+	return util.SignToken(util.Claims{
 		UserID: u.ID, Username: u.Username, Role: u.Role,
 		Exp: time.Now().Add(7 * 24 * time.Hour).Unix(),
 	}, s.Cfg.JWTSecret)
-	util.OK(w, map[string]any{"token": tok, "user": u})
 }
+
+// login2FA 用中间令牌 + TOTP 验证码或恢复码完成登录。
+func (s *Server) login2FA(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Token string `json:"token"`
+		Code  string `json:"code"`
+	}
+	if err := util.Body(r, &in); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
+	}
+	c, err := util.ParseToken(strings.TrimSpace(in.Token), s.Cfg.JWTSecret)
+	if err != nil || !c.Pending2FA {
+		util.Fail(w, 401, "验证已失效，请重新登录")
+		return
+	}
+	two, err := s.ST.Get2FA(c.UserID)
+	if err != nil || !two.Enabled {
+		util.Fail(w, 401, "两步验证状态已变更，请重新登录")
+		return
+	}
+	code := strings.TrimSpace(in.Code)
+	verified := false
+	if auth.VerifyTOTP(two.Secret, code) {
+		verified = true
+	} else {
+		// 尝试恢复码（单个使用）
+		recs, _ := s.ST.ListRecoveryCodes(c.UserID)
+		for _, rec := range recs {
+			if auth.CheckPassword(rec.CodeHash, code) {
+				_ = s.ST.MarkRecoveryCodeUsed(rec.ID)
+				verified = true
+				break
+			}
+		}
+	}
+	if !verified {
+		util.Fail(w, 401, "验证码或恢复码错误")
+		return
+	}
+	u, err := s.ST.GetUserByID(c.UserID)
+	if err != nil {
+		util.Fail(w, 401, "用户不存在")
+		return
+	}
+	util.OK(w, map[string]any{"token": s.issueToken(u), "user": u})
+}
+
 func (s *Server) me(w http.ResponseWriter, r *http.Request) { util.OK(w, auth.User(r)) }
+
+// ---------- 两步验证管理（仅本人） ----------
+
+func (s *Server) twoFAStatus(w http.ResponseWriter, r *http.Request) {
+	u := auth.User(r)
+	two, err := s.ST.Get2FA(u.ID)
+	enabled := err == nil && two.Enabled
+	util.OK(w, map[string]any{
+		"enabled":       enabled,
+		"recovery_left": s.ST.CountUnusedRecoveryCodes(u.ID),
+	})
+}
+
+// twoFASetup 生成新的密钥（未启用状态），返回密钥与二维码 URI。需要当前密码。
+func (s *Server) twoFASetup(w http.ResponseWriter, r *http.Request) {
+	u := auth.User(r)
+	var in struct {
+		Password string `json:"password"`
+	}
+	if err := util.Body(r, &in); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
+	}
+	if !auth.CheckPassword(u.PasswordHash, in.Password) {
+		util.Fail(w, 401, "当前密码错误")
+		return
+	}
+	secret, err := auth.GenerateTOTPSecret()
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	// 覆盖写为未启用状态（重新绑定作废旧密钥）
+	cfg := &model.User2FA{UserID: u.ID, Secret: secret, Enabled: false}
+	if err := s.ST.Save2FA(cfg); err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	util.OK(w, map[string]any{
+		"secret": secret,
+		"uri":    auth.TOTPProvisionURI(secret, u.Username, "CICD"),
+	})
+}
+
+// twoFAEnable 用验证器生成的验证码确认启用，并返回一次性恢复码（仅此一次展示）。
+func (s *Server) twoFAEnable(w http.ResponseWriter, r *http.Request) {
+	u := auth.User(r)
+	two, err := s.ST.Get2FA(u.ID)
+	if err != nil || two.Secret == "" {
+		util.Fail(w, 400, "请先获取并绑定密钥")
+		return
+	}
+	var in struct {
+		Code string `json:"code"`
+	}
+	if err := util.Body(r, &in); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
+	}
+	if !auth.VerifyTOTP(two.Secret, in.Code) {
+		util.Fail(w, 400, "验证码错误，请检查时间是否同步")
+		return
+	}
+	two.Enabled = true
+	if err := s.ST.Save2FA(two); err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	codes, err := s.buildRecoveryCodes(u.ID)
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	util.OK(w, map[string]any{"recovery_codes": codes})
+}
+
+// buildRecoveryCodes 生成恢复码明文并返回，库中只存 bcrypt 哈希，同时替换旧码。
+func (s *Server) buildRecoveryCodes(userID int64) ([]string, error) {
+	codes, err := auth.GenerateRecoveryCodes(10)
+	if err != nil {
+		return nil, err
+	}
+	hashes := make([]string, 0, len(codes))
+	for _, c := range codes {
+		h, err := auth.HashPassword(c)
+		if err != nil {
+			return nil, err
+		}
+		hashes = append(hashes, h)
+	}
+	if err := s.ST.DeleteRecoveryCodes(userID); err != nil {
+		return nil, err
+	}
+	if err := s.ST.CreateRecoveryCodes(userID, hashes); err != nil {
+		return nil, err
+	}
+	return codes, nil
+}
+
+// twoFADisable 关闭两步验证，需要当前密码 + 验证码（TOTP 或恢复码）。
+func (s *Server) twoFADisable(w http.ResponseWriter, r *http.Request) {
+	u := auth.User(r)
+	var in struct{ Password, Code string }
+	if err := util.Body(r, &in); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
+	}
+	if !auth.CheckPassword(u.PasswordHash, in.Password) {
+		util.Fail(w, 401, "当前密码错误")
+		return
+	}
+	if !s.verify2FACode(u, in.Code) {
+		util.Fail(w, 400, "验证码或恢复码错误")
+		return
+	}
+	_ = s.ST.Delete2FA(u.ID)
+	_ = s.ST.DeleteRecoveryCodes(u.ID)
+	util.OK(w, nil)
+}
+
+// twoFARegenerate 重新生成恢复码，旧码立即失效。需要当前密码 + 验证码。
+func (s *Server) twoFARegenerate(w http.ResponseWriter, r *http.Request) {
+	u := auth.User(r)
+	var in struct{ Password, Code string }
+	if err := util.Body(r, &in); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
+	}
+	if !auth.CheckPassword(u.PasswordHash, in.Password) {
+		util.Fail(w, 401, "当前密码错误")
+		return
+	}
+	if !s.verify2FACode(u, in.Code) {
+		util.Fail(w, 400, "验证码或恢复码错误")
+		return
+	}
+	codes, err := s.buildRecoveryCodes(u.ID)
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	util.OK(w, map[string]any{"recovery_codes": codes})
+}
+
+// verify2FACode 校验 TOTP 或恢复码（恢复码用后失效）。
+func (s *Server) verify2FACode(u *model.User, code string) bool {
+	two, err := s.ST.Get2FA(u.ID)
+	if err == nil && two.Enabled && auth.VerifyTOTP(two.Secret, code) {
+		return true
+	}
+	recs, _ := s.ST.ListRecoveryCodes(u.ID)
+	for _, rec := range recs {
+		if auth.CheckPassword(rec.CodeHash, code) {
+			_ = s.ST.MarkRecoveryCodeUsed(rec.ID)
+			return true
+		}
+	}
+	return false
+}
 
 // listBuildVariables 返回流水线步骤中可用的全部构建变量及其说明。
 func (s *Server) listBuildVariables(w http.ResponseWriter, r *http.Request) {
@@ -177,6 +404,10 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		util.Fail(w, 500, err.Error())
 		return
+	}
+	enabled := s.ST.ListEnabled2FAUserIDs()
+	for i := range u {
+		u[i].TwoFactorEnabled = enabled[u[i].ID]
 	}
 	util.OK(w, u)
 }

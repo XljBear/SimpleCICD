@@ -1,6 +1,7 @@
 import type {
   ApiResp, Build,   DeployRecord, DeployServer, Member, Pipeline,
   Project, SSHKey, Step, User, WorkspaceStats, CleanupResult, BuildVariable, Registry, ProjectVariable,
+  LoginResult, TwoFAStatus, TwoFASetup,
 } from './types'
 
 const TOKEN_KEY = 'cicd_token'
@@ -27,8 +28,17 @@ const put = <T>(p: string, body: unknown) => request<T>(p, { method: 'PUT', body
 const del = <T>(p: string) => request<T>(p, { method: 'DELETE' })
 
 export const api = {
-  login: (username: string, password: string) => post<{ token: string; user: User }>('/api/auth/login', { username, password }),
+  login: (username: string, password: string) => post<LoginResult>('/api/auth/login', { username, password }),
+  login2FA: (token: string, code: string) => post<LoginResult>('/api/auth/login/2fa', { token, code }),
   me: () => get<User>('/api/auth/me'),
+
+  twoFA: {
+    status: () => get<TwoFAStatus>('/api/me/2fa'),
+    setup: (password: string) => post<TwoFASetup>('/api/me/2fa/setup', { password }),
+    enable: (code: string) => post<{ recovery_codes: string[] }>('/api/me/2fa/enable', { code }),
+    disable: (password: string, code: string) => post('/api/me/2fa/disable', { password, code }),
+    regenerate: (password: string, code: string) => post<{ recovery_codes: string[] }>('/api/me/2fa/recovery', { password, code }),
+  },
 
   users: {
     simple: () => get<Pick<User, 'id' | 'username' | 'role'>[]>('/api/users/simple'),

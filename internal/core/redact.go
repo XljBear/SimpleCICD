@@ -43,11 +43,14 @@ func newRedactor(st *store.Store, p *model.Project) *redactor {
 			}
 		}
 	}
-	// 服务器密码（SSH  password 认证）
+	// 服务器密码（SSH password 认证）与主机地址（作为精确值兜底脱敏）
 	if list, err := st.ListServers(p.ID); err == nil {
 		for _, s := range list {
 			if s.Password != "" {
 				r.secrets = append(r.secrets, s.Password)
+			}
+			if s.Host != "" {
+				r.secrets = append(r.secrets, s.Host)
 			}
 		}
 	}
@@ -62,9 +65,10 @@ func (r *redactor) Redact(s string) string {
 	s = urlCredentialRe.ReplaceAllString(s, "${1}***@")
 	s = querySecretRe.ReplaceAllString(s, "${1}******")
 	s = serverInfoRe.ReplaceAllString(s, "***@***:***")
+	// 全部替换而非边界匹配：变量值可能连续拼接（如 ${A}${A}${A} -> 123123123），
+	// 边界匹配会漏掉中间部分。安全优先，接受对 b123、版本号等少量误伤。
 	for _, secret := range r.secrets {
-		// 过短的值（如 "1"）全局替换会破坏正常日志（构建号、端口等），跳过
-		if len(secret) >= 6 {
+		if secret != "" {
 			s = strings.ReplaceAll(s, secret, "******")
 		}
 	}

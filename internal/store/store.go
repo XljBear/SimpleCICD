@@ -166,6 +166,20 @@ func (s *Store) migrate() error {
 			created_at TEXT NOT NULL,
 			UNIQUE(project_id, name)
 		)`,
+		`CREATE TABLE IF NOT EXISTS user_2fa (
+			user_id INTEGER PRIMARY KEY,
+			secret TEXT NOT NULL DEFAULT '',
+			enabled INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS recovery_codes (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id INTEGER NOT NULL,
+			code_hash TEXT NOT NULL,
+			used INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_recovery_user ON recovery_codes(user_id)`,
 		`CREATE TABLE IF NOT EXISTS registries (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			name TEXT NOT NULL,
@@ -380,6 +394,105 @@ func (s *Store) SaveProjectVariable(v *model.ProjectVariable) (int64, error) {
 func (s *Store) DeleteProjectVariable(id int64) error {
 	_, err := s.Exec(`DELETE FROM project_variables WHERE id=?`, id)
 	return err
+}
+
+// ---------- 2FA ----------
+
+func (s *Store) Get2FA(userID int64) (*model.User2FA, error) {
+	var v model.User2FA
+	var enabled int
+	err := s.QueryRow(`SELECT user_id,secret,enabled,created_at FROM user_2fa WHERE user_id=?`, userID).
+		Scan(&v.UserID, &v.Secret, &enabled, &v.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	v.Enabled = enabled == 1
+	v.Secret = util.DecryptSecret(v.Secret)
+	return &v, nil
+}
+
+// Save2FA 保存用户的 2FA 配置（密钥加密存储）。存在则更新（含 enabled=false 的关闭操作）。
+func (s *Store) Save2FA(v *model.User2FA) error {
+	enc, err := util.EncryptSecret(v.Secret)
+	if err != nil {
+		return err
+	}
+	e := 0
+	if v.Enabled {
+		e = 1
+	}
+	_, err = s.Exec(`INSERT INTO user_2fa(user_id,secret,enabled,created_at) VALUES(?,?,?,?)
+		ON CONFLICT(user_id) DO UPDATE SET secret=excluded.secret, enabled=excluded.enabled`,
+		v.UserID, enc, e, util.Now())
+	return err
+}
+
+func (s *Store) Delete2FA(userID int64) error {
+	_, err := s.Exec(`DELETE FROM user_2fa WHERE user_id=?`, userID)
+	return err
+}
+
+func (s *Store) DeleteRecoveryCodes(userID int64) error {
+	_, err := s.Exec(`DELETE FROM recovery_codes WHERE user_id=?`, userID)
+	return err
+}
+
+func (s *Store) CreateRecoveryCodes(userID int64, hashes []string) error {
+	for _, h := range hashes {
+		if _, err := s.Exec(`INSERT INTO recovery_codes(user_id,code_hash,created_at) VALUES(?,?,?)`,
+			userID, h, util.Now()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ListRecoveryCodes 返回用户未使用的恢复码（含哈希，供校验时比对）。
+func (s *Store) ListRecoveryCodes(userID int64) ([]model.RecoveryCode, error) {
+	rows, err := s.Query(`SELECT id,user_id,code_hash,used,created_at FROM recovery_codes WHERE user_id=? AND used=0 ORDER BY id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.RecoveryCode{}
+	for rows.Next() {
+		var c model.RecoveryCode
+		var used int
+		if err := rows.Scan(&c.ID, &c.UserID, &c.CodeHash, &used, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		c.Used = used == 1
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) MarkRecoveryCodeUsed(id int64) error {
+	_, err := s.Exec(`UPDATE recovery_codes SET used=1 WHERE id=?`, id)
+	return err
+}
+
+func (s *Store) CountUnusedRecoveryCodes(userID int64) int {
+	var n int
+	_ = s.QueryRow(`SELECT COUNT(*) FROM recovery_codes WHERE user_id=? AND used=0`, userID).Scan(&n)
+	return n
+}
+
+// ListEnabled2FAUserIDs 返回所有已开启两步验证的用户 ID。
+func (s *Store) ListEnabled2FAUserIDs() map[int64]bool {
+	out := map[int64]bool{}
+	rows, err := s.Query(`SELECT user_id FROM user_2fa WHERE enabled=1`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			out[id] = true
+		}
+	}
+	return out
 }
 
 // ---------- users ----------

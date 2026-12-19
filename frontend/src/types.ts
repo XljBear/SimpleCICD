@@ -3,6 +3,23 @@ export interface User {
   username: string
   role: 'admin' | 'developer'
   created_at: string
+  two_factor_enabled?: boolean
+}
+
+export interface LoginResult {
+  token: string
+  user: User
+  two_factor_required?: boolean
+}
+
+export interface TwoFAStatus {
+  enabled: boolean
+  recovery_left: number
+}
+
+export interface TwoFASetup {
+  secret: string
+  uri: string
 }
 
 export interface SSHKey {

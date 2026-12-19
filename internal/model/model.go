@@ -7,6 +7,25 @@ type User struct {
 	PasswordHash string `json:"-"`
 	Role         string `json:"role"` // admin | developer
 	CreatedAt    string `json:"created_at"`
+	// TwoFactorEnabled 是否开启了两步验证（列表接口填充，其他接口可为零值）
+	TwoFactorEnabled bool `json:"two_factor_enabled"`
+}
+
+// User2FA 用户的两步验证配置（密钥加密存储）
+type User2FA struct {
+	UserID    int64  `json:"user_id"`
+	Secret    string `json:"secret"` // 加密存储，解密后为 base32 密钥
+	Enabled   bool   `json:"enabled"`
+	CreatedAt string `json:"created_at"`
+}
+
+// RecoveryCode 紧急恢复码（只存 bcrypt 哈希，单次使用）
+type RecoveryCode struct {
+	ID        int64  `json:"id"`
+	UserID    int64  `json:"user_id"`
+	CodeHash  string `json:"code_hash"`
+	Used      bool   `json:"used"`
+	CreatedAt string `json:"created_at"`
 }
 
 // SSHKey 用于拉源码和部署服务器的 SSH 密钥对

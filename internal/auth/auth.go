@@ -31,7 +31,7 @@ func Middleware(st *store.Store, secret string, next http.Handler) http.Handler 
 			return
 		}
 		c, err := util.ParseToken(strings.TrimSpace(strings.TrimPrefix(h, "Bearer ")), secret)
-		if err != nil {
+		if err != nil || c.Pending2FA {
 			util.Fail(w, 401, "登录已失效，请重新登录")
 			return
 		}

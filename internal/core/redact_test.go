@@ -36,14 +36,43 @@ func TestRedactProjectVariables(t *testing.T) {
 	_, _ = st.Exec(`INSERT INTO project_variables(project_id,name,value,created_at) VALUES(1,'SHORT','abc','2026-01-01')`)
 
 	r := newRedactor(st, p)
-	s := "token=supersecretvalue done; short=abc"
-	got := r.Redact(s)
-	if strings.Contains(got, "supersecretvalue") {
-		t.Fatalf("长变量值未脱敏: %s", got)
+	got := r.Redact("token=supersecretvalue done; short=abc")
+	if strings.Contains(got, "supersecretvalue") || strings.Contains(got, "abc") {
+		t.Fatalf("变量值未脱敏: %s", got)
 	}
-	// 短值（>=6 才替换）应保留，避免破坏正常日志
-	if !strings.Contains(got, "short=abc") {
-		t.Fatalf("短值被误替换: %s", got)
+}
+
+func TestRedactShortValueGlobal(t *testing.T) {
+	r := &redactor{secrets: []string{"123"}}
+	cases := []struct{ in, want string }{
+		{`echo "123"`, `echo "******"`},
+		{"123", "******"},
+		{"PORT 123 done", "PORT ****** done"},
+		// 连续拼接必须全部脱敏（安全优先，允许对 b123 等少量误伤）
+		{"123123123", "******************"},
+		{`echo "123\123\123 - 123123123"`, `echo "******\******\****** - ******************"`},
+		{"build #b123", "build #b******"},
+	}
+	for _, c := range cases {
+		if got := r.Redact(c.in); got != c.want {
+			t.Errorf("Redact(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestRedactServerHost(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	p := &model.Project{ID: 1, Name: "demo"}
+	_, _ = st.Exec(`INSERT INTO deploy_servers(project_id,name,host,port,user,auth_type,enabled) VALUES(1,'testServer','154.21.200.17',22,'root','key',1)`)
+
+	r := newRedactor(st, p)
+	got := r.Redact("已连接到 154.21.200.17\n镜像已传输到 154.21.200.17")
+	if strings.Contains(got, "154.21.200.17") {
+		t.Fatalf("服务器 IP 未脱敏: %s", got)
 	}
 }
 

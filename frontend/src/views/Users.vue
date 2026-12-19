@@ -61,6 +61,13 @@ onMounted(load)
         <el-table-column label="系统角色" width="130">
           <template #default="{ row }"><el-tag size="small" :type="row.role === 'admin' ? 'danger' : 'info'">{{ row.role === 'admin' ? '管理员' : '开发人员' }}</el-tag></template>
         </el-table-column>
+        <el-table-column label="两步验证" width="120">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.two_factor_enabled ? 'success' : 'info'" effect="plain">
+              {{ row.two_factor_enabled ? '已开启' : '未开启' }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="创建时间" width="190" prop="created_at" />
         <el-table-column label="操作" width="300">
           <template #default="{ row }">
