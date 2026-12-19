@@ -753,6 +753,12 @@ func (s *Store) EnsureWebhookSecret(id int64, secret string) error {
 	return err
 }
 
+// UpdateWebhookSecret 无条件重置项目的 Webhook Secret。
+func (s *Store) UpdateWebhookSecret(id int64, secret string) error {
+	_, err := s.Exec(`UPDATE projects SET webhook_secret=? WHERE id=?`, secret, id)
+	return err
+}
+
 // ---------- members ----------
 
 func (s *Store) ListMembers(projectID int64) ([]model.ProjectMember, error) {

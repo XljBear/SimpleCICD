@@ -61,6 +61,7 @@ export const api = {
     list: () => get<Project[]>('/api/projects'),
     get: (id: number) => get<Project>(`/api/projects/${id}`),
     save: (p: Partial<Project>) => p.id ? put<Project>(`/api/projects/${p.id}`, p) : post<Project>('/api/projects', p),
+    resetWebhookSecret: (id: number) => post<{ webhook_secret: string }>(`/api/projects/${id}/webhook-secret/reset`, {}),
     remove: (id: number) => del(`/api/projects/${id}`),
     members: (id: number) => get<Member[]>(`/api/projects/${id}/members`),
     addMember: (id: number, user_id: number, permission: string) => post(`/api/projects/${id}/members`, { user_id, permission }),

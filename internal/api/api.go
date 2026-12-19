@@ -69,6 +69,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/projects", s.admin(s.saveProject))
 	mux.Handle("GET /api/projects/{id}", s.proj(0, s.getProject))
 	mux.Handle("PUT /api/projects/{id}", s.proj(2, s.saveProject))
+	mux.Handle("POST /api/projects/{id}/webhook-secret/reset", s.proj(2, s.resetWebhookSecret))
 	mux.Handle("DELETE /api/projects/{id}", s.admin(s.deleteProject))
 
 	mux.Handle("GET /api/projects/{projectID}/members", s.proj(0, s.listMembers))
@@ -836,6 +837,22 @@ func (s *Server) saveProject(w http.ResponseWriter, r *http.Request) {
 	got, _ := s.ST.GetProject(p.ID)
 	util.OK(w, got)
 }
+
+// resetWebhookSecret 重新生成项目的 Webhook Secret。旧 Secret 立即失效，需同步更新 Git 平台的 Webhook 配置。
+func (s *Server) resetWebhookSecret(w http.ResponseWriter, r *http.Request) {
+	id := util.Int64(r.PathValue("id"))
+	if _, err := s.ST.GetProject(id); err != nil {
+		util.Fail(w, 404, "项目不存在")
+		return
+	}
+	secret := util.Token()
+	if err := s.ST.UpdateWebhookSecret(id, secret); err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	util.OK(w, map[string]any{"webhook_secret": secret})
+}
+
 func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request) {
 	if err := s.ST.DeleteProject(util.Int64(r.PathValue("id"))); err != nil {
 		util.Fail(w, 500, err.Error())

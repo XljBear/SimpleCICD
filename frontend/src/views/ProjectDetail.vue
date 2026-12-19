@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { Setting, Link, CopyDocument, View, Hide, ArrowRight, Box, Share, Document } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Setting, Link, CopyDocument, View, Hide, ArrowRight, Box, Share, Document, Refresh } from '@element-plus/icons-vue'
 import { api } from '../api'
 import { useAuth } from '../stores'
 import type { Project } from '../types'
@@ -80,6 +80,24 @@ async function copyText(text: string, label: string) {
 
 const webhookUrl = computed(() => origin.value + '/api/webhook/' + id)
 const secretVisible = ref(false)
+const resettingSecret = ref(false)
+async function resetWebhookSecret() {
+  try {
+    await ElMessageBox.confirm(
+      '重置后旧 Secret 会立即失效，所有使用该 Secret 的 Webhook 都将停止触发构建。你需要同步更新 Git 平台（GitHub / GitLab / Gitee）中的 Webhook Secret 配置。',
+      '重置 Webhook Secret',
+      { type: 'warning', confirmButtonText: '确认重置', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger' },
+    )
+  } catch { return }
+  resettingSecret.value = true
+  try {
+    const r = await api.projects.resetWebhookSecret(id)
+    if (p.value) p.value.webhook_secret = r.webhook_secret
+    secretVisible.value = true
+    ElMessage.success('已生成新 Secret，请尽快更新 Git 平台的 Webhook 配置')
+  } catch (e: any) { ElMessage.error(e.message) }
+  finally { resettingSecret.value = false }
+}
 const webhookFormats = [
   { name: 'GitHub', value: 'X-Hub-Signature-256' },
   { name: 'GitLab', value: 'X-Gitlab-Token' },
@@ -214,6 +232,9 @@ onMounted(load)
                     <el-icon><View v-if="!secretVisible" /><Hide v-else /></el-icon>
                   </el-button>
                   <el-button size="small" text circle title="复制 Secret" @click="copyText(p.webhook_secret, 'Webhook Secret')"><el-icon><CopyDocument /></el-icon></el-button>
+                  <el-button v-if="canManage" size="small" text type="danger" :loading="resettingSecret" title="重置 Secret" @click="resetWebhookSecret">
+                    <el-icon style="margin-right:3px"><Refresh /></el-icon>重置
+                  </el-button>
                 </div>
               </div>
               <div class="set-field">
