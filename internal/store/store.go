@@ -184,6 +184,7 @@ func (s *Store) migrate() error {
 		`ALTER TABLE projects ADD COLUMN compose_file TEXT NOT NULL DEFAULT 'docker-compose.yml'`,
 		`ALTER TABLE projects ADD COLUMN compose_service TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE builds ADD COLUMN build_no INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE pipelines ADD COLUMN failure_steps TEXT NOT NULL DEFAULT '[]'`,
 	} {
 		if _, err := s.db.Exec(alter); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return fmt.Errorf("migrate: %w", err)
@@ -562,7 +563,7 @@ func (s *Store) Can(userID int64, role string, projectID int64) int {
 // ---------- pipelines ----------
 
 func (s *Store) ListPipelines(projectID int64) ([]model.Pipeline, error) {
-	rows, err := s.Query(`SELECT id,project_id,name,steps,created_at,updated_at FROM pipelines
+	rows, err := s.Query(`SELECT id,project_id,name,steps,failure_steps,created_at,updated_at FROM pipelines
 		WHERE project_id=? ORDER BY id`, projectID)
 	if err != nil {
 		return nil, err
@@ -580,33 +581,43 @@ func (s *Store) ListPipelines(projectID int64) ([]model.Pipeline, error) {
 }
 func scanPipeline(sc interface{ Scan(...any) error }) (*model.Pipeline, error) {
 	p := &model.Pipeline{}
-	var steps string
-	if err := sc.Scan(&p.ID, &p.ProjectID, &p.Name, &steps, &p.CreatedAt, &p.UpdatedAt); err != nil {
+	var steps, failureSteps string
+	if err := sc.Scan(&p.ID, &p.ProjectID, &p.Name, &steps, &failureSteps, &p.CreatedAt, &p.UpdatedAt); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(steps), &p.Steps); err != nil {
 		p.Steps = []model.Step{}
 	}
+	if err := json.Unmarshal([]byte(failureSteps), &p.FailureSteps); err != nil {
+		p.FailureSteps = []model.Step{}
+	}
 	return p, nil
 }
 func (s *Store) GetPipeline(id int64) (*model.Pipeline, error) {
-	return scanPipeline(s.QueryRow(`SELECT id,project_id,name,steps,created_at,updated_at FROM pipelines WHERE id=?`, id))
+	return scanPipeline(s.QueryRow(`SELECT id,project_id,name,steps,failure_steps,created_at,updated_at FROM pipelines WHERE id=?`, id))
 }
 func (s *Store) SavePipeline(p *model.Pipeline) (int64, error) {
 	if p.Steps == nil {
 		p.Steps = []model.Step{}
 	}
+	if p.FailureSteps == nil {
+		p.FailureSteps = []model.Step{}
+	}
 	b, err := json.Marshal(p.Steps)
 	if err != nil {
 		return 0, err
 	}
+	fb, err := json.Marshal(p.FailureSteps)
+	if err != nil {
+		return 0, err
+	}
 	if p.ID > 0 {
-		_, err = s.Exec(`UPDATE pipelines SET name=?,steps=?,updated_at=? WHERE id=? AND project_id=?`,
-			p.Name, string(b), util.Now(), p.ID, p.ProjectID)
+		_, err = s.Exec(`UPDATE pipelines SET name=?,steps=?,failure_steps=?,updated_at=? WHERE id=? AND project_id=?`,
+			p.Name, string(b), string(fb), util.Now(), p.ID, p.ProjectID)
 		return p.ID, err
 	}
-	r, err := s.Exec(`INSERT INTO pipelines(project_id,name,steps,created_at,updated_at) VALUES(?,?,?,?,?)`,
-		p.ProjectID, p.Name, string(b), util.Now(), util.Now())
+	r, err := s.Exec(`INSERT INTO pipelines(project_id,name,steps,failure_steps,created_at,updated_at) VALUES(?,?,?,?,?,?)`,
+		p.ProjectID, p.Name, string(b), string(fb), util.Now(), util.Now())
 	if err != nil {
 		return 0, err
 	}

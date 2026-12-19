@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -46,20 +45,6 @@ func renderStepTemplate(s string, vars map[string]string) string {
 		}
 		return m
 	})
-}
-
-func stepTemplateVars(b *model.Build, p *model.Project) map[string]string {
-	return map[string]string{
-		"BUILD_ID":     strconv.FormatInt(b.ID, 10),
-		"BUILD_NO":     strconv.FormatInt(b.BuildNo, 10),
-		"PROJECT_ID":   strconv.FormatInt(b.ProjectID, 10),
-		"PROJECT_NAME": p.Name,
-		"BRANCH":       b.Branch,
-		"COMMIT":       b.Commit,
-		"IMAGE_TAG":    b.ImageTag,
-		"TRIGGER":      b.Trigger,
-		"OPERATOR":     b.Operator,
-	}
 }
 
 // runHTTPRequest 执行流水线中的自定义网络请求步骤。

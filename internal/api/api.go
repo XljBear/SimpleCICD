@@ -87,6 +87,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/settings", s.admin(s.getSettings))
 	mux.Handle("PUT /api/settings", s.admin(s.updateSettings))
 
+	mux.Handle("GET /api/build-variables", s.authn(s.listBuildVariables))
+
 	mux.Handle("/", s.spa())
 	return mux
 }
@@ -132,6 +134,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	util.OK(w, map[string]any{"token": tok, "user": u})
 }
 func (s *Server) me(w http.ResponseWriter, r *http.Request) { util.OK(w, auth.User(r)) }
+
+// listBuildVariables 返回流水线步骤中可用的全部构建变量及其说明。
+func (s *Server) listBuildVariables(w http.ResponseWriter, r *http.Request) {
+	util.OK(w, core.ListBuildVariables())
+}
 
 // ---------- users ----------
 

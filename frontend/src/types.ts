@@ -78,6 +78,7 @@ export interface Pipeline {
   project_id: number
   name: string
   steps: Step[]
+  failure_steps?: Step[]
   created_at: string
   updated_at: string
 }
@@ -157,6 +158,12 @@ export interface CleanupResult {
   freed_bytes: number
   freed: string
   details: string[]
+}
+
+export interface BuildVariable {
+  name: string
+  description: string
+  example: string
 }
 
 export interface ApiResp<T> {

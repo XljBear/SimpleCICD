@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { Setting, Link, CopyDocument, View, Hide, ArrowRight, Box, Share, Document } from '@element-plus/icons-vue'
 import { api } from '../api'
 import { useAuth } from '../stores'
 import type { Project } from '../types'
@@ -71,6 +72,21 @@ async function copyWebhook() {
   catch { ElMessage.info(origin.value + '/api/webhook/' + id) }
 }
 
+async function copyText(text: string, label: string) {
+  try { await navigator.clipboard.writeText(text); ElMessage.success(label + '已复制') }
+  catch { ElMessage.info('请手动复制：' + text) }
+}
+
+const webhookUrl = computed(() => origin.value + '/api/webhook/' + id)
+const secretVisible = ref(false)
+const webhookFormats = [
+  { name: 'GitHub', value: 'X-Hub-Signature-256' },
+  { name: 'GitLab', value: 'X-Gitlab-Token' },
+  { name: 'Gitee', value: 'X-Gitee-Token' },
+  { name: '通用', value: 'X-CICD-Token' },
+  { name: '请求体', value: 'body.secret' },
+]
+
 async function load() {
   try { p.value = await api.projects.get(id); initDeployForm(); initSettingsForm() }
   catch (e: any) { ElMessage.error(e.message); router.push('/') }
@@ -80,16 +96,25 @@ onMounted(load)
 
 <template>
   <div class="page" v-if="p">
-    <div class="page-head">
-      <div>
-        <div class="row" style="gap:8px">
-          <el-button text @click="router.push('/')">← 项目列表</el-button>
+    <div class="detail-hero">
+      <div class="detail-hero-main">
+        <nav class="crumb">
+          <button class="crumb-link" @click="router.push('/')">项目</button>
+          <el-icon class="crumb-sep"><ArrowRight /></el-icon>
+          <span class="crumb-current">{{ p.name }}</span>
+        </nav>
+        <div class="detail-title-row">
           <h1>{{ p.name }}</h1>
+          <span class="badge" :class="p.enabled ? 'success' : 'queued'">{{ p.enabled ? '启用中' : '已停用' }}</span>
         </div>
-        <div class="desc mono">{{ p.git_url }} · 分支 {{ p.branch }} · 镜像 {{ p.image_name }}</div>
+        <div class="detail-meta">
+          <span class="meta-chip"><el-icon><Link /></el-icon><code class="mono">{{ p.git_url }}</code></span>
+          <span class="meta-chip"><el-icon><Share /></el-icon><span>{{ p.branch }}</span></span>
+          <span class="meta-chip"><el-icon><Box /></el-icon><span>{{ p.image_name }}</span></span>
+        </div>
       </div>
-      <div class="row">
-        <el-button size="small" @click="copyWebhook">复制 Webhook 地址</el-button>
+      <div class="detail-hero-actions">
+        <el-button @click="copyWebhook"><el-icon style="margin-right:4px"><Document /></el-icon>复制 Webhook 地址</el-button>
       </div>
     </div>
 
@@ -139,22 +164,67 @@ onMounted(load)
       <el-tab-pane label="历史版本 / 回滚" name="records"><RecordsTab :project="p" /></el-tab-pane>
       <el-tab-pane label="成员与权限" name="members"><MembersTab :project="p" /></el-tab-pane>
       <el-tab-pane label="项目设置" name="settings">
-        <el-form label-width="140px" style="max-width:760px">
-          <el-form-item label="构建镜像名称">
-            <el-input v-model="settingsForm.image_name" :disabled="!canManage" placeholder="留空则使用项目名" />
-            <div class="small muted mt8">构建出的镜像 tag 形如 <code>镜像名:b{构建号}-{commit}</code>；留空默认使用项目名「{{ p.name }}」。</div>
-          </el-form-item>
-          <el-form-item v-if="canManage">
-            <el-button type="primary" :loading="settingsSaving" @click="saveSettings">保存项目设置</el-button>
-          </el-form-item>
-        </el-form>
-        <div class="settings mt16">
-          <div><span>Webhook Secret</span><code class="mono">{{ p.webhook_secret || '未设置' }}</code></div>
-          <div><span>Dockerfile</span><code class="mono">{{ p.dockerfile }}</code></div>
-          <div><span>项目状态</span><code class="mono">{{ p.enabled ? '启用中' : '已停用（Webhook 不会触发构建）' }}</code></div>
-          <div><span>SSH 私钥</span><code class="mono">{{ p.ssh_key_id ? '#' + p.ssh_key_id : '未使用' }}</code></div>
-          <div><span>Webhook URL</span><code class="mono">{{ origin }}/api/webhook/{{ p.id }}</code></div>
-          <div><span>支持格式</span><code class="mono">GitHub X-Hub-Signature-256 / GitLab X-Gitlab-Token / Gitee X-Gitee-Token / X-CICD-Token / body.secret</code></div>
+        <div class="settings-page">
+          <!-- 基础配置 -->
+          <section class="set-card">
+            <div class="set-card-head">
+              <div class="set-icon set-icon--blue"><el-icon><Setting /></el-icon></div>
+              <div class="set-card-head-text">
+                <h3>基础配置</h3>
+                <p>镜像命名规则与项目标识</p>
+              </div>
+            </div>
+            <div class="set-card-body">
+              <el-form label-width="130px">
+                <el-form-item label="构建镜像名称">
+                  <el-input v-model="settingsForm.image_name" :disabled="!canManage" placeholder="留空则使用项目名" />
+                  <div class="small muted mt8">构建出的镜像 tag 形如 <code>镜像名:b{构建号}-{commit}</code>；留空默认使用项目名「{{ p.name }}」。</div>
+                </el-form-item>
+                <el-form-item v-if="canManage">
+                  <el-button type="primary" :loading="settingsSaving" @click="saveSettings">保存项目设置</el-button>
+                </el-form-item>
+              </el-form>
+            </div>
+          </section>
+
+          <!-- Webhook 配置 -->
+          <section class="set-card">
+            <div class="set-card-head">
+              <div class="set-icon set-icon--purple"><el-icon><Link /></el-icon></div>
+              <div class="set-card-head-text">
+                <h3>Webhook 配置</h3>
+                <p>推送代码到目标分支时自动触发构建</p>
+              </div>
+            </div>
+            <div class="set-card-body">
+              <div class="set-field">
+                <div class="set-field-label">Webhook URL</div>
+                <div class="set-value">
+                  <code class="mono">{{ webhookUrl }}</code>
+                  <el-button size="small" text circle title="复制地址" @click="copyText(webhookUrl, 'Webhook 地址')"><el-icon><CopyDocument /></el-icon></el-button>
+                </div>
+              </div>
+              <div class="set-field">
+                <div class="set-field-label">Webhook Secret</div>
+                <div class="set-value">
+                  <code class="mono">{{ secretVisible ? (p.webhook_secret || '未设置') : (p.webhook_secret ? '••••••••••••••••••••••••' : '未设置') }}</code>
+                  <el-button size="small" text circle :title="secretVisible ? '隐藏' : '显示'" @click="secretVisible = !secretVisible">
+                    <el-icon><View v-if="!secretVisible" /><Hide v-else /></el-icon>
+                  </el-button>
+                  <el-button size="small" text circle title="复制 Secret" @click="copyText(p.webhook_secret, 'Webhook Secret')"><el-icon><CopyDocument /></el-icon></el-button>
+                </div>
+              </div>
+              <div class="set-field">
+                <div class="set-field-label">支持的签名格式</div>
+                <div class="set-formats">
+                  <span v-for="f in webhookFormats" :key="f.value" class="set-format">
+                    <b>{{ f.name }}</b><code class="mono">{{ f.value }}</code>
+                  </span>
+                </div>
+                <div class="small muted mt8">任一格式校验通过即接受请求；仅处理目标分支的 Push 事件，相同 commit 自动去重。</div>
+              </div>
+            </div>
+          </section>
         </div>
       </el-tab-pane>
     </el-tabs>
@@ -162,9 +232,48 @@ onMounted(load)
 </template>
 
 <style scoped>
+/* 项目详情头部 */
+.detail-hero { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px;
+  background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 20px 24px; margin-bottom: 18px; }
+.detail-hero-main { min-width: 0; }
+.crumb { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 12.5px; }
+.crumb-link { border: 0; background: none; padding: 0; color: var(--muted); font-size: 12.5px; cursor: pointer; transition: color .15s; }
+.crumb-link:hover { color: var(--brand); }
+.crumb-sep { color: #cbd5e1; font-size: 12px; }
+.crumb-current { color: #475569; font-weight: 600; }
+.detail-title-row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.detail-title-row h1 { font-size: 24px; margin: 0; font-weight: 700; color: #0f172a; }
+.detail-meta { display: flex; flex-wrap: wrap; gap: 8px; }
+.meta-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border: 1px solid var(--border);
+  border-radius: 20px; background: #f8fafc; color: #475569; font-size: 12px; }
+.meta-chip .el-icon { color: #94a3b8; font-size: 13px; }
+.meta-chip code { font-size: 11.5px; color: #334155; }
+.detail-hero-actions { flex: 0 0 auto; padding-top: 2px; }
+
 .tabs { padding: 6px 20px 20px; }
-.settings { display: grid; gap: 12px; padding: 8px 0; }
-.settings > div { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 12px; }
-.settings span { color: var(--muted); font-size: 13px; }
-.settings code { background: #f3f4f6; padding: 6px 10px; border-radius: 6px; word-break: break-all; }
+
+/* 项目设置 */
+.settings-page { display: grid; gap: 18px; max-width: 900px; padding: 4px 0; }
+.set-card { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: #fff; }
+.set-card-head { display: flex; align-items: center; gap: 14px; padding: 18px 22px; border-bottom: 1px solid var(--border);
+  background: linear-gradient(135deg, #fbfcff, #f8fafc); }
+.set-icon { width: 42px; height: 42px; flex: 0 0 42px; border-radius: 11px; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 20px; }
+.set-icon--blue { background: linear-gradient(135deg, #60a5fa, #2563eb); }
+.set-icon--purple { background: linear-gradient(135deg, #a78bfa, #7c3aed); }
+.set-card-head-text h3 { margin: 0; font-size: 16px; font-weight: 700; color: #0f172a; }
+.set-card-head-text p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+.set-card-body { padding: 20px 22px; }
+
+.set-field { margin-bottom: 18px; }
+.set-field:last-child { margin-bottom: 0; }
+.set-field-label { font-size: 13px; font-weight: 600; color: #374151; margin-bottom: 8px; }
+.set-value { display: flex; align-items: center; gap: 6px; background: #f8fafc; border: 1px solid var(--border);
+  border-radius: 9px; padding: 9px 12px; }
+.set-value code { flex: 1; min-width: 0; font-size: 12.5px; color: #0f172a; word-break: break-all; line-height: 1.5; }
+
+.set-formats { display: flex; flex-wrap: wrap; gap: 8px; }
+.set-format { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border: 1px solid var(--border);
+  border-radius: 8px; background: #fff; }
+.set-format b { font-size: 12px; color: var(--brand); }
+.set-format code { font-size: 11.5px; color: #475569; }
 </style>

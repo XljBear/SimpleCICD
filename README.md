@@ -185,6 +185,34 @@ POST http://<host>:<port>/api/webhook/<项目ID>
 
 只有目标分支的 Push 事件才会触发构建；Gitee 的 Merge Request / Issue / Note / Tag Push 等非 Push 事件会被忽略。相同 commit 通过数据库唯一约束去重，并发重复请求也只会触发一次。停用的项目会忽略 Webhook。
 
+## 失败流水线
+
+流水线页面在主流程图下方提供一条独立的「失败流水线」：
+
+- 主流水线任意步骤失败时，统一执行这条失败流水线
+- 失败流水线执行成功后，本次构建仍标记为失败
+- 失败流水线自身失败时，也会记录到构建日志
+- 失败流水线支持所有步骤类型，可按需要排序
+- 失败流水线步骤会作为独立步骤写入构建日志，便于区分主流程和失败处理流程
+
+## 脚本步骤与构建变量
+
+执行脚本、网络请求、远程 Shell 步骤都支持在内容中使用构建变量，执行前会替换为本次构建的实际值：
+
+```text
+${BUILD_ID} ${BUILD_NO} ${PROJECT_ID} ${PROJECT_NAME}
+${BRANCH} ${COMMIT} ${IMAGE_TAG} ${TRIGGER} ${OPERATOR}
+```
+
+例如本地脚本步骤：
+
+```bash
+echo "构建 #${BUILD_NO}，分支 ${BRANCH}，提交 ${COMMIT}"
+curl -X POST https://example.com/notify -d "project=${PROJECT_NAME}"
+```
+
+未识别的变量会保持原样，仍交给 shell 处理（如 `${HOME}`）。脚本的工作目录也支持这些变量。
+
 ## 网络请求步骤
 
 流水线中可以添加「网络请求」步骤，用于通知外部系统、触发审批或调用任意 HTTP API。

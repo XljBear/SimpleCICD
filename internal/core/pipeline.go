@@ -182,64 +182,12 @@ func (e *Engine) run(buildID int64) {
 		_ = e.Store.UpdateBuildResult(buildID, commit, tag)
 	}
 
-	// 预先创建所有步骤（pending），失败/取消时剩余步骤会显示为 skipped
-	stepIDs := make([]int64, len(pipe.Steps))
-	for i, step := range pipe.Steps {
-		id, err := e.Store.CreateBuildStep(&model.BuildStep{
-			BuildID: buildID, StepID: step.ID, Name: step.Name, Type: step.Type,
-			Status: "pending", Command: stepDesc(step),
-		})
-		if err == nil {
-			stepIDs[i] = id
-		}
-	}
-
-	failed := false
-	for i, step := range pipe.Steps {
-		if ctx.Err() != nil {
-			break
-		}
-		stID := stepIDs[i]
-		if stID == 0 {
-			failed = true
-			break
-		}
-		_ = e.Store.UpdateBuildStep(stID, "running", util.Now(), "")
-		w := &logWriter{st: e.Store, stepID: stID}
-		w.Log("开始步骤: " + step.Name)
-		var stepErr error
-		switch step.Type {
-		case "script":
-			stepErr = e.runScript(ctx, ws, step.Command, w)
-		case "docker_build":
-			if tag == "" {
-				stepErr = fmt.Errorf("项目未配置镜像名称 image_name，无法构建 Docker 镜像")
-			} else {
-				stepErr = e.Docker.Build(ctx, ws, step.Dockerfile, step.Context, tag, w.Log)
-			}
-		case "http_request":
-			stepErr = e.runHTTPRequest(ctx, step, b, p, w.Log)
-		case "remote_shell":
-			stepErr = e.runRemoteShell(ctx, step, b, p, w.Log)
-		case "deploy":
-			if tag == "" {
-				stepErr = fmt.Errorf("没有可用的镜像 tag，请先配置并执行 docker_build 步骤")
-			} else {
-				_, stepErr = e.Deploy.Deploy(p, b, tag, b.Operator, step.ServerIDs, w.Log)
-			}
-		default:
-			stepErr = fmt.Errorf("未知步骤类型: %s", step.Type)
-		}
-		w.Close()
-		if stepErr != nil {
-			w.Log("ERROR: " + stepErr.Error())
-			_ = e.Store.UpdateBuildStep(stID, "failed", "", util.Now())
-			failed = true
-			break
-		}
-		w.Log("步骤成功")
-		_ = e.Store.UpdateBuildStep(stID, "success", "", util.Now())
-		_ = i
+	// 预先创建主流水线步骤的构建记录（pending）
+	stepIDs := map[string]int64{}
+	e.createBuildSteps(buildID, pipe.Steps, nil, stepIDs)
+	tag, failed, stepErr := e.runSteps(ctx, pipe.Steps, p, b, ws, tag, stepIDs, nil)
+	if stepErr != nil && ctx.Err() == nil {
+		log("ERROR: " + stepErr.Error())
 	}
 
 	if ctx.Err() != nil {
@@ -248,6 +196,15 @@ func (e *Engine) run(buildID int64) {
 		return
 	}
 	if failed {
+		if len(pipe.FailureSteps) > 0 && ctx.Err() == nil {
+			log("主流水线失败，执行失败流水线")
+			failureIDs := map[string]int64{}
+			e.createBuildSteps(buildID, pipe.FailureSteps, []int{-1}, failureIDs)
+			_, _, failureErr := e.runSteps(ctx, pipe.FailureSteps, p, b, ws, tag, failureIDs, []int{-1})
+			if failureErr != nil && ctx.Err() == nil {
+				log("失败流水线执行失败: " + failureErr.Error())
+			}
+		}
 		e.fail(buildID, pipe, 0)
 		return
 	}
@@ -281,8 +238,9 @@ func (e *Engine) runScript(ctx context.Context, dir, command string, w *logWrite
 	cmd.Stderr = w
 	if err := cmd.Run(); err != nil {
 		w.Log("脚本退出码非零: " + err.Error())
+		return err
 	}
-	return err
+	return nil
 }
 
 // logOnly 往构建写一条不包含步骤的全局日志（复用一个隐藏步骤）

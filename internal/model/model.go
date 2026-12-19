@@ -67,7 +67,7 @@ type ProjectMember struct {
 }
 
 // Step 流水线中的一个步骤
-// type: script | docker_build | deploy | http_request
+// type: script | docker_build | deploy | http_request | remote_shell
 type Step struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
@@ -94,8 +94,10 @@ type Pipeline struct {
 	ProjectID int64  `json:"project_id"`
 	Name      string `json:"name"`
 	Steps     []Step `json:"steps"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	// FailureSteps 失败流水线：主流程任意步骤失败时执行
+	FailureSteps []Step `json:"failure_steps,omitempty"`
+	CreatedAt    string `json:"created_at"`
+	UpdatedAt    string `json:"updated_at"`
 }
 
 // Build 一次构建

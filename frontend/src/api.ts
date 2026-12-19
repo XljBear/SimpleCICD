@@ -1,6 +1,6 @@
 import type {
   ApiResp, Build,   DeployRecord, DeployServer, Member, Pipeline,
-  Project, SSHKey, Step, User, WorkspaceStats, CleanupResult,
+  Project, SSHKey, Step, User, WorkspaceStats, CleanupResult, BuildVariable,
 } from './types'
 
 const TOKEN_KEY = 'cicd_token'
@@ -92,6 +92,8 @@ export const api = {
     get: () => get<{ max_concurrent_builds: number }>('/api/settings'),
     update: (maxConcurrentBuilds: number) => put<{ max_concurrent_builds: number }>('/api/settings', { max_concurrent_builds: maxConcurrentBuilds }),
   },
+
+  buildVariables: () => get<BuildVariable[]>('/api/build-variables'),
 }
 
 export function newStep(type: Step['type']): Step {
