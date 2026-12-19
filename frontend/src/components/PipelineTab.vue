@@ -7,7 +7,7 @@ import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import { ElMessage } from 'element-plus'
-import { Delete, VideoPlay, Box, Promotion, Link, Plus } from '@element-plus/icons-vue'
+import { Delete, VideoPlay, Box, Promotion, Link, Plus, Monitor } from '@element-plus/icons-vue'
 import { api, newStep } from '../api'
 import type { DeployServer, Pipeline, Project, Step, StepType } from '../types'
 
@@ -28,6 +28,7 @@ const stepOptions = [
   { type: 'docker_build' as StepType, title: '构建 Docker 镜像', desc: 'docker build 并打上版本 tag，需先配置项目镜像名称', icon: Box, cls: 'docker' },
   { type: 'deploy' as StepType, title: '部署到服务器', desc: '通过 SSH 分发镜像并重启容器，自动保留 7 个历史版本', icon: Promotion, cls: 'deploy' },
   { type: 'http_request' as StepType, title: '网络请求', desc: '调用自定义 HTTP 接口，可用于通知、审批或触发外部系统', icon: Link, cls: 'http' },
+  { type: 'remote_shell' as StepType, title: '远程 Shell', desc: '在部署服务器上执行 Shell 命令，可用变量和 SSH 配置', icon: Monitor, cls: 'remote' },
 ]
 
 async function loadServers() {
@@ -91,17 +92,26 @@ function confirmStep() {
     editing.value.timeout = editing.value.timeout || 30
     editing.value.expect_status = editing.value.expect_status || 0
   }
+  if (editing.value.type === 'remote_shell') {
+    if (!(editing.value.command || '').trim()) { ElMessage.warning('请填写远程 Shell 指令'); return }
+    editing.value.timeout = editing.value.timeout || 30
+  }
   draft.value[editIndex.value] = editing.value
   editing.value = null
 }
 function removeStep(i: number) { draft.value.splice(i, 1) }
 function typeInfo(t: StepType) {
-  return { script: ['脚本', '#2563eb'], docker_build: ['Docker 构建', '#7c3aed'], deploy: ['部署', '#0891b2'], http_request: ['网络请求', '#059669'] }[t]
+  return { script: ['脚本', '#2563eb'], docker_build: ['Docker 构建', '#7c3aed'], deploy: ['部署', '#0891b2'], http_request: ['网络请求', '#059669'], remote_shell: ['远程 Shell', '#ea580c'] }[t]
 }
 function desc(s: Step) {
   if (s.type === 'script') return s.command || '（未配置指令）'
   if (s.type === 'docker_build') return `Dockerfile: ${s.dockerfile || 'Dockerfile'}\n上下文: ${s.context || '.'}`
   if (s.type === 'http_request') return `${s.method || 'GET'} ${s.url || '（未配置地址）'}\n期望状态: ${s.expect_status || '2xx'}`
+  if (s.type === 'remote_shell') {
+    const ids = s.server_ids || []
+    const target = ids.length ? `${ids.length} 台指定服务器` : '所有启用服务器'
+    return `${s.command || '（未配置指令）'}\n目标: ${target}`
+  }
   const ids = s.server_ids || []
   if (!ids.length) return `部署镜像到该项目所有启用的服务器，保留最近 7 个历史版本`
   const names = ids.map(id => servers.value.find(x => x.id === id)?.name || ('#' + id)).join('、')
@@ -273,6 +283,7 @@ onMounted(() => { loadServers(); load(); rebuildFlow() })
             <el-option label="Docker 构建" value="docker_build" />
             <el-option label="部署" value="deploy" />
             <el-option label="网络请求" value="http_request" />
+            <el-option label="远程 Shell" value="remote_shell" />
           </el-select>
         </el-form-item>
         <template v-if="editing.type === 'script'">
@@ -311,6 +322,22 @@ onMounted(() => { loadServers(); load(); rebuildFlow() })
             <div class="small muted mt8">填 0 表示接受任意 2xx 状态码。</div>
           </el-form-item>
           <el-alert type="info" :closable="false" title="支持变量：${BUILD_ID}、${BUILD_NO}、${PROJECT_ID}、${PROJECT_NAME}、${BRANCH}、${COMMIT}、${IMAGE_TAG}、${TRIGGER}、${OPERATOR}" />
+        </template>
+        <template v-if="editing.type === 'remote_shell'">
+          <el-form-item label="目标服务器">
+            <el-select v-model="editing.server_ids" multiple collapse-tags collapse-tags-tooltip placeholder="全部启用的服务器" style="width:100%">
+              <el-option v-for="s in servers" :key="s.id" :label="s.name + (s.enabled ? '' : '（已停用）')" :value="s.id" />
+            </el-select>
+            <div class="small muted mt8">不选则在该项目所有启用的服务器上执行；勾选后只执行指定服务器。</div>
+          </el-form-item>
+          <el-form-item label="工作目录"><el-input v-model="editing.working_dir" placeholder="留空则使用服务器默认目录" /></el-form-item>
+          <el-form-item label="Shell 指令">
+            <el-input v-model="editing.command" type="textarea" :rows="8" class="mono" placeholder="echo hello&#10;systemctl restart nginx" />
+          </el-form-item>
+          <el-form-item label="超时（秒）">
+            <el-input-number v-model="editing.timeout" :min="1" :max="300" />
+          </el-form-item>
+          <el-alert type="info" :closable="false" title="支持构建变量：${BUILD_ID}、${BUILD_NO}、${PROJECT_ID}、${PROJECT_NAME}、${BRANCH}、${COMMIT}、${IMAGE_TAG}、${TRIGGER}、${OPERATOR}" />
         </template>
         <template v-if="editing.type === 'deploy'">
           <el-form-item label="目标服务器">
@@ -361,12 +388,14 @@ onMounted(() => { loadServers(); load(); rebuildFlow() })
   transition: transform .15s, border-color .15s, box-shadow .15s; }
 .add-step-card::after { content: '›'; position: absolute; right: 14px; top: 50%; transform: translateY(-50%); color: #94a3b8; font-size: 22px; line-height: 1; }
 .add-step-card:hover { transform: translateY(-2px); border-color: var(--brand); box-shadow: 0 8px 20px rgba(37,99,235,.12); }
+.add-step-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .add-step-card:hover::after { color: var(--brand); }
 .add-step-icon { width: 38px; height: 38px; flex: 0 0 38px; border-radius: 10px; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 18px; }
 .add-step-card--script .add-step-icon { background: linear-gradient(135deg, #60a5fa, #2563eb); }
 .add-step-card--docker .add-step-icon { background: linear-gradient(135deg, #a78bfa, #7c3aed); }
 .add-step-card--deploy .add-step-icon { background: linear-gradient(135deg, #22d3ee, #0891b2); }
 .add-step-card--http .add-step-icon { background: linear-gradient(135deg, #34d399, #059669); }
+.add-step-card--remote .add-step-icon { background: linear-gradient(135deg, #fb923c, #ea580c); }
 .add-step-text { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding-right: 16px; }
 .add-step-title { font-size: 14px; font-weight: 700; color: #0f172a; }
 .add-step-desc { font-size: 12px; line-height: 1.5; color: var(--muted); }

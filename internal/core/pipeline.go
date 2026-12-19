@@ -219,6 +219,8 @@ func (e *Engine) run(buildID int64) {
 			}
 		case "http_request":
 			stepErr = e.runHTTPRequest(ctx, step, b, p, w.Log)
+		case "remote_shell":
+			stepErr = e.runRemoteShell(ctx, step, b, p, w.Log)
 		case "deploy":
 			if tag == "" {
 				stepErr = fmt.Errorf("没有可用的镜像 tag，请先配置并执行 docker_build 步骤")
@@ -318,6 +320,8 @@ func stepDesc(s model.Step) string {
 			method = "GET"
 		}
 		return method + " " + s.URL
+	case "remote_shell":
+		return s.Command
 	case "docker_build":
 		return "docker build -f " + s.Dockerfile + " -t <image>:<tag> " + s.Context
 	case "deploy":

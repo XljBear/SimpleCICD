@@ -108,5 +108,11 @@ export function newStep(type: Step['type']): Step {
     base.timeout = 30
     base.expect_status = 0
   }
+  if (type === 'remote_shell') {
+    base.name = '远程 Shell'
+    base.command = ''
+    base.working_dir = ''
+    base.timeout = 30
+  }
   return base
 }

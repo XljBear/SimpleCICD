@@ -54,7 +54,7 @@ export interface Member {
   permission: 'view' | 'build' | 'manage'
 }
 
-export type StepType = 'script' | 'docker_build' | 'deploy' | 'http_request'
+export type StepType = 'script' | 'docker_build' | 'deploy' | 'http_request' | 'remote_shell'
 
 export interface Step {
   id: string
