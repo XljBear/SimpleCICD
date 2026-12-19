@@ -30,7 +30,7 @@ func (e *Engine) createBuildSteps(buildID int64, steps []model.Step, prefix []in
 		path := appendStepPath(prefix, i)
 		id, err := e.Store.CreateBuildStep(&model.BuildStep{
 			BuildID: buildID, StepID: step.ID, Name: step.Name, Type: step.Type,
-			Status: "pending", Command: stepDesc(step),
+			Status: "pending", Command: e.stepDesc(step),
 		})
 		if err == nil {
 			out[stepPathKey(path)] = id

@@ -51,7 +51,7 @@ async function copyVariable(name: string) {
 const stepOptions = [
   { type: 'script' as StepType, title: '执行脚本', desc: '在源码目录执行 Shell 命令，如 npm install、go test', icon: VideoPlay, cls: 'script' },
   { type: 'docker_build' as StepType, title: '构建 Docker 镜像', desc: 'docker build 并打上版本 tag，需先配置项目镜像名称', icon: Box, cls: 'docker' },
-  { type: 'deploy' as StepType, title: '部署到服务器', desc: '通过 SSH 分发镜像并重启容器，自动保留 7 个历史版本', icon: Promotion, cls: 'deploy' },
+  { type: 'deploy' as StepType, title: '部署到服务器', desc: '通过 SSH 分发镜像并重启容器，自动保留最近的历史版本', icon: Promotion, cls: 'deploy' },
   { type: 'http_request' as StepType, title: '网络请求', desc: '调用自定义 HTTP 接口，可用于通知、审批或触发外部系统', icon: Link, cls: 'http' },
   { type: 'remote_shell' as StepType, title: '远程 Shell', desc: '在部署服务器上执行 Shell 命令，可用变量和 SSH 配置', icon: Monitor, cls: 'remote' },
 ]
@@ -159,9 +159,9 @@ function desc(s: Step) {
     return `${s.command || '（未配置指令）'}\n目标: ${target}`
   }
   const ids = s.server_ids || []
-  if (!ids.length) return `部署镜像到该项目所有启用的服务器，保留最近 7 个历史版本`
+  if (!ids.length) return `部署镜像到该项目所有启用的服务器，保留最近的可配置数量历史版本`
   const names = ids.map(id => servers.value.find(x => x.id === id)?.name || ('#' + id)).join('、')
-  return `部署镜像到：${names}\n保留最近 7 个历史版本`
+  return `部署镜像到：${names}\n保留最近的可配置数量历史版本`
 }
 
 // ---------- Vue Flow ----------
@@ -416,7 +416,7 @@ onMounted(() => { loadServers(); load(); rebuildFlow(); rebuildFailureFlow() })
               <el-option v-for="s in servers" :key="s.id" :label="s.name + (s.enabled ? '' : '（已停用）')" :value="s.id" />
             </el-select>
           </el-form-item>
-          <el-alert type="info" :closable="false" title="镜像会分发到所选服务器，保留最近 7 个版本，可在「历史版本 / 回滚」中快速回退。" />
+          <el-alert type="info" :closable="false" title="镜像会分发到所选服务器，保留版本数可在「系统维护」中配置，并可在「历史版本 / 回滚」中快速回退。" />
         </template>
       </el-form>
       <template #footer><el-button @click="editing = null">取消</el-button><el-button type="primary" @click="confirmStep">确定</el-button></template>

@@ -824,21 +824,36 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 // ---------- SPA ----------
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
-	util.OK(w, map[string]any{"max_concurrent_builds": s.Engine.MaxConcurrentBuilds()})
+	util.OK(w, map[string]any{
+		"max_concurrent_builds": s.Engine.MaxConcurrentBuilds(),
+		"keep_versions":         s.Engine.Deploy.KeepVersions(),
+	})
 }
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		MaxConcurrentBuilds int `json:"max_concurrent_builds"`
+		MaxConcurrentBuilds *int `json:"max_concurrent_builds"`
+		KeepVersions        *int `json:"keep_versions"`
 	}
 	if err := util.Body(r, &in); err != nil {
 		util.Fail(w, 400, "参数错误")
 		return
 	}
-	if err := s.Engine.SetMaxConcurrentBuilds(in.MaxConcurrentBuilds); err != nil {
-		util.Fail(w, 400, err.Error())
-		return
+	if in.MaxConcurrentBuilds != nil {
+		if err := s.Engine.SetMaxConcurrentBuilds(*in.MaxConcurrentBuilds); err != nil {
+			util.Fail(w, 400, err.Error())
+			return
+		}
 	}
-	util.OK(w, map[string]any{"max_concurrent_builds": s.Engine.MaxConcurrentBuilds()})
+	if in.KeepVersions != nil {
+		if err := s.Engine.Deploy.SetKeepVersions(*in.KeepVersions); err != nil {
+			util.Fail(w, 400, err.Error())
+			return
+		}
+	}
+	util.OK(w, map[string]any{
+		"max_concurrent_builds": s.Engine.MaxConcurrentBuilds(),
+		"keep_versions":         s.Engine.Deploy.KeepVersions(),
+	})
 }
 
 func (s *Server) spa() http.HandlerFunc {

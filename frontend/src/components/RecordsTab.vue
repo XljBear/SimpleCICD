@@ -27,7 +27,7 @@ onMounted(load)
 <template>
   <div>
     <div class="spread mb16">
-      <div class="muted small">每次部署与回滚都会留痕。每台服务器仅保留最近 7 个镜像版本，选择历史记录即可快速回滚。</div>
+      <div class="muted small">每次部署与回滚都会留痕。每台服务器保留的镜像版本数可在「系统维护」中配置，选择历史记录即可快速回滚。</div>
       <el-button text @click="load">刷新</el-button>
     </div>
     <el-table :data="list" stripe size="small">

@@ -89,8 +89,8 @@ export const api = {
   },
 
   settings: {
-    get: () => get<{ max_concurrent_builds: number }>('/api/settings'),
-    update: (maxConcurrentBuilds: number) => put<{ max_concurrent_builds: number }>('/api/settings', { max_concurrent_builds: maxConcurrentBuilds }),
+    get: () => get<{ max_concurrent_builds: number; keep_versions: number }>('/api/settings'),
+    update: (data: { max_concurrent_builds?: number; keep_versions?: number }) => put<{ max_concurrent_builds: number; keep_versions: number }>('/api/settings', data),
   },
 
   buildVariables: () => get<BuildVariable[]>('/api/build-variables'),

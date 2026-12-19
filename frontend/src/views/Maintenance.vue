@@ -11,14 +11,16 @@ const keep = ref(5)
 const loading = ref(false)
 const result = ref<CleanupResult | null>(null)
 const settingsSaving = ref(false)
-const settings = reactive({ max_concurrent_builds: 1 })
+const settings = reactive({ max_concurrent_builds: 1, keep_versions: 7 })
 
 async function load() {
   loading.value = true
   try {
     stats.value = await api.workspaces.stats()
     if (auth.isAdmin) {
-      settings.max_concurrent_builds = (await api.settings.get()).max_concurrent_builds
+      const s = await api.settings.get()
+      settings.max_concurrent_builds = s.max_concurrent_builds
+      settings.keep_versions = s.keep_versions
     }
   } catch (e: any) { ElMessage.error(e.message) }
   finally { loading.value = false }
@@ -28,10 +30,18 @@ async function saveSettings() {
     ElMessage.warning('同时构建数量需在 1 到 20 之间')
     return
   }
+  if (settings.keep_versions < 1 || settings.keep_versions > 50) {
+    ElMessage.warning('镜像版本保留数量需在 1 到 50 之间')
+    return
+  }
   settingsSaving.value = true
   try {
-    const updated = await api.settings.update(settings.max_concurrent_builds)
+    const updated = await api.settings.update({
+      max_concurrent_builds: settings.max_concurrent_builds,
+      keep_versions: settings.keep_versions,
+    })
     settings.max_concurrent_builds = updated.max_concurrent_builds
+    settings.keep_versions = updated.keep_versions
     ElMessage.success('已保存，设置立即生效')
   } catch (e: any) { ElMessage.error(e.message) }
   finally { settingsSaving.value = false }
@@ -88,11 +98,23 @@ onMounted(load)
     </div>
 
     <div v-if="auth.isAdmin" class="card mt16">
-      <h3 style="margin:0 0 6px">构建并发设置</h3>
-      <p class="muted small">控制系统允许同时运行的构建数量。调小后已运行的构建不受影响，排队的构建会等待空闲槽位。</p>
-      <div class="row mt16 wrap" style="gap:10px">
-        <span class="small">同时构建数量</span>
+      <h3 style="margin:0 0 6px">系统设置</h3>
+      <p class="muted small">以下设置保存后立即生效，无需重启服务。</p>
+      <div class="setting-row">
+        <div class="setting-info">
+          <div class="setting-name">同时构建数量</div>
+          <div class="setting-desc">允许同时运行的构建数量。调小后已运行的构建不受影响，排队的构建会等待空闲槽位。</div>
+        </div>
         <el-input-number v-model="settings.max_concurrent_builds" :min="1" :max="20" size="small" />
+      </div>
+      <div class="setting-row">
+        <div class="setting-info">
+          <div class="setting-name">镜像版本保留数量</div>
+          <div class="setting-desc">每台服务器保留的最近镜像版本数。部署新版本时自动清理超出数量的旧镜像，范围 1 到 50。</div>
+        </div>
+        <el-input-number v-model="settings.keep_versions" :min="1" :max="50" size="small" />
+      </div>
+      <div class="row mt16">
         <el-button type="primary" size="small" :loading="settingsSaving" @click="saveSettings">保存设置</el-button>
       </div>
     </div>
@@ -126,4 +148,7 @@ onMounted(load)
 .stat-value.small { font-size: 14px; font-weight: 500; }
 .log-box { background: #111827; color: #d1d5db; border-radius: 8px; padding: 14px; font-family: ui-monospace, Menlo, Consolas, monospace;
   font-size: 12px; line-height: 1.6; white-space: pre-wrap; max-height: 240px; overflow: auto; }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 0; border-bottom: 1px solid var(--border); }
+.setting-name { font-size: 13px; font-weight: 600; color: #374151; }
+.setting-desc { font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.5; }
 </style>

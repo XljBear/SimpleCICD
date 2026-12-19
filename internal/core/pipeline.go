@@ -268,7 +268,7 @@ func (e *Engine) markRemainingSkipped(buildID int64) {
 	}
 }
 
-func stepDesc(s model.Step) string {
+func (e *Engine) stepDesc(s model.Step) string {
 	switch s.Type {
 	case "script":
 		return s.Command
@@ -284,9 +284,9 @@ func stepDesc(s model.Step) string {
 		return "docker build -f " + s.Dockerfile + " -t <image>:<tag> " + s.Context
 	case "deploy":
 		if len(s.ServerIDs) > 0 {
-			return fmt.Sprintf("部署镜像到 %d 台指定服务器（保留最近 %d 个版本）", len(s.ServerIDs), KeepVersions)
+			return fmt.Sprintf("部署镜像到 %d 台指定服务器（保留最近 %d 个版本）", len(s.ServerIDs), keepVersionsFromStore(e.Store))
 		}
-		return "部署镜像到项目所有服务器（保留最近 " + strconvI(KeepVersions) + " 个版本）"
+		return "部署镜像到项目所有服务器（保留最近 " + strconvI(keepVersionsFromStore(e.Store)) + " 个版本）"
 	}
 	return s.Type
 }
