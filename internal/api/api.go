@@ -255,7 +255,7 @@ func (s *Server) twoFASetup(w http.ResponseWriter, r *http.Request) {
 	}
 	util.OK(w, map[string]any{
 		"secret": secret,
-		"uri":    auth.TOTPProvisionURI(secret, u.Username, "CICD"),
+		"uri":    auth.TOTPProvisionURI(secret, u.Username, "EasyCICD"),
 	})
 }
 

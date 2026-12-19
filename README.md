@@ -1,4 +1,4 @@
-# CI/CD 管理系统
+# EasyCICD
 
 一个可独立部署的轻量级 CI/CD 系统：Go 后端 + Vue 3 / TypeScript 前端 + SQLite。前端构建产物通过 `go:embed` 内嵌到后端可执行文件中，最终只需要一个二进制文件和一份数据目录即可运行。
 

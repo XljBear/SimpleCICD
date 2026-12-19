@@ -55,7 +55,7 @@ function back() {
 <template>
   <div class="login-page">
     <div class="login-card">
-      <div class="logo">CI<span>/</span>CD</div>
+      <div class="logo">Easy<span>CICD</span></div>
       <h2>持续集成与部署平台</h2>
 
       <!-- 第一步：账号密码 -->
@@ -132,8 +132,8 @@ function back() {
 .login-page { height: 100vh; overflow-y: auto; display: flex; align-items: center; justify-content: center;
   background: radial-gradient(circle at 20% 10%, #dbeafe, transparent 45%), linear-gradient(135deg,#f8fafc,#eef2ff); }
 .login-card { width: 400px; background: #fff; border-radius: 16px; padding: 40px; box-shadow: 0 12px 40px rgba(30,58,138,.12); }
-.logo { font-size: 30px; font-weight: 800; color: var(--brand); letter-spacing: -1px; }
-.logo span { color: #94a3b8; }
+.logo { font-size: 28px; font-weight: 800; color: var(--brand); letter-spacing: -1px; }
+.logo span { color: #1e3a8a; margin-left: 0.28em; }
 h2 { margin: 10px 0 4px; font-size: 20px; }
 .submit { width: 100%; }
 
