@@ -87,6 +87,11 @@ export const api = {
     cleanup: (keep: number) => post<CleanupResult>('/api/workspaces/cleanup', { keep }),
     clear: () => post<CleanupResult>('/api/workspaces/clear', {}),
   },
+
+  settings: {
+    get: () => get<{ max_concurrent_builds: number }>('/api/settings'),
+    update: (maxConcurrentBuilds: number) => put<{ max_concurrent_builds: number }>('/api/settings', { max_concurrent_builds: maxConcurrentBuilds }),
+  },
 }
 
 export function newStep(type: Step['type']): Step {
@@ -94,5 +99,14 @@ export function newStep(type: Step['type']): Step {
   if (type === 'script') base.name = '执行脚本'
   if (type === 'docker_build') base.name = '构建 Docker 镜像'
   if (type === 'deploy') base.name = '部署到服务器'
+  if (type === 'http_request') {
+    base.name = '网络请求'
+    base.method = 'GET'
+    base.url = ''
+    base.headers = ''
+    base.body = ''
+    base.timeout = 30
+    base.expect_status = 0
+  }
   return base
 }

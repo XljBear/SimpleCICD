@@ -155,7 +155,7 @@ onBeforeUnmount(() => {
         <div class="pc-build" @click="p.last_build_id && router.push('/projects/' + p.id + '?tab=builds')">
           <span class="build-dot" :class="buildDot(p)" />
           <span class="build-label">{{ buildLabel(p) }}</span>
-          <span v-if="p.last_build_id" class="build-id">#{{ p.last_build_id }}</span>
+          <span v-if="p.last_build_id" class="build-id">#{{ p.last_build_no || p.last_build_id }}</span>
           <span class="build-time">{{ buildTime(p) }}</span>
         </div>
 

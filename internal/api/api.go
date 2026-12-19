@@ -84,6 +84,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/workspaces/cleanup", s.admin(s.cleanupWorkspaces))
 	mux.Handle("POST /api/workspaces/clear", s.admin(s.clearWorkspaces))
 
+	mux.Handle("GET /api/settings", s.admin(s.getSettings))
+	mux.Handle("PUT /api/settings", s.admin(s.updateSettings))
+
 	mux.Handle("/", s.spa())
 	return mux
 }
@@ -98,7 +101,9 @@ func (s *Server) proj(level int, h http.HandlerFunc) http.Handler {
 	return s.authn(func(w http.ResponseWriter, r *http.Request) {
 		u := auth.User(r)
 		pid := util.Int64(r.PathValue("projectID"))
-		if pid == 0 { pid = util.Int64(r.PathValue("id")) }
+		if pid == 0 {
+			pid = util.Int64(r.PathValue("id"))
+		}
 		if s.ST.Can(u.ID, u.Role, pid) < level {
 			util.Fail(w, 403, "没有该项目的操作权限")
 			return
@@ -111,10 +116,14 @@ func (s *Server) proj(level int, h http.HandlerFunc) http.Handler {
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Username, Password string }
-	if err := util.Body(r, &in); err != nil { util.Fail(w, 400, "参数错误"); return }
+	if err := util.Body(r, &in); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
+	}
 	u, err := s.ST.GetUserByUsername(in.Username)
 	if err != nil || !auth.CheckPassword(u.PasswordHash, in.Password) {
-		util.Fail(w, 401, "用户名或密码错误"); return
+		util.Fail(w, 401, "用户名或密码错误")
+		return
 	}
 	tok := util.SignToken(util.Claims{
 		UserID: u.ID, Username: u.Username, Role: u.Role,
@@ -127,46 +136,90 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) { util.OK(w, auth.Us
 // ---------- users ----------
 
 func (s *Server) listUsersSimple(w http.ResponseWriter, r *http.Request) {
-	u, err := s.ST.ListUsers(); if err != nil { util.Fail(w, 500, err.Error()); return }
+	u, err := s.ST.ListUsers()
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	type item struct {
 		ID       int64  `json:"id"`
 		Username string `json:"username"`
 		Role     string `json:"role"`
 	}
 	out := []item{}
-	for _, v := range u { out = append(out, item{v.ID, v.Username, v.Role}) }
+	for _, v := range u {
+		out = append(out, item{v.ID, v.Username, v.Role})
+	}
 	util.OK(w, out)
 }
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
-	u, err := s.ST.ListUsers(); if err != nil { util.Fail(w, 500, err.Error()); return }
+	u, err := s.ST.ListUsers()
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	util.OK(w, u)
 }
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Username, Password, Role string }
-	if err := util.Body(r, &in); err != nil { util.Fail(w, 400, "参数错误"); return }
-	if in.Username == "" || len(in.Password) < 6 { util.Fail(w, 400, "用户名非空且密码至少 6 位"); return }
-	if in.Role != "admin" && in.Role != "developer" { in.Role = "developer" }
-	hash, err := auth.HashPassword(in.Password); if err != nil { util.Fail(w, 500, err.Error()); return }
+	if err := util.Body(r, &in); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
+	}
+	if in.Username == "" || len(in.Password) < 6 {
+		util.Fail(w, 400, "用户名非空且密码至少 6 位")
+		return
+	}
+	if in.Role != "admin" && in.Role != "developer" {
+		in.Role = "developer"
+	}
+	hash, err := auth.HashPassword(in.Password)
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	id, err := s.ST.CreateUser(in.Username, hash, in.Role)
-	if err != nil { util.Fail(w, 400, "创建失败，用户名可能已存在"); return }
-	u, _ := s.ST.GetUserByID(id); util.OK(w, u)
+	if err != nil {
+		util.Fail(w, 400, "创建失败，用户名可能已存在")
+		return
+	}
+	u, _ := s.ST.GetUserByID(id)
+	util.OK(w, u)
 }
 func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	id := util.Int64(r.PathValue("id"))
 	me := auth.User(r)
-	if id <= 0 { util.Fail(w, 400, "无效用户"); return }
-	if id != me.ID && me.Role != "admin" { util.Fail(w, 403, "只能修改自己的账号"); return }
-	if _, err := s.ST.GetUserByID(id); err != nil { util.Fail(w, 404, "用户不存在"); return }
+	if id <= 0 {
+		util.Fail(w, 400, "无效用户")
+		return
+	}
+	if id != me.ID && me.Role != "admin" {
+		util.Fail(w, 403, "只能修改自己的账号")
+		return
+	}
+	if _, err := s.ST.GetUserByID(id); err != nil {
+		util.Fail(w, 404, "用户不存在")
+		return
+	}
 
 	var in struct {
 		Username    string `json:"username"`
 		Password    string `json:"password"`
 		OldPassword string `json:"old_password"`
 	}
-	if err := util.Body(r, &in); err != nil { util.Fail(w, 400, "参数错误"); return }
+	if err := util.Body(r, &in); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
+	}
 	in.Username = strings.TrimSpace(in.Username)
-	if in.Username == "" && in.Password == "" { util.Fail(w, 400, "没有需要修改的内容"); return }
-	if in.Password != "" && len(in.Password) < 6 { util.Fail(w, 400, "新密码至少 6 位"); return }
+	if in.Username == "" && in.Password == "" {
+		util.Fail(w, 400, "没有需要修改的内容")
+		return
+	}
+	if in.Password != "" && len(in.Password) < 6 {
+		util.Fail(w, 400, "新密码至少 6 位")
+		return
+	}
 	if id == me.ID && !auth.CheckPassword(me.PasswordHash, in.OldPassword) {
 		util.Fail(w, 400, "当前密码错误")
 		return
@@ -175,7 +228,10 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	hash := ""
 	if in.Password != "" {
 		h, err := auth.HashPassword(in.Password)
-		if err != nil { util.Fail(w, 500, err.Error()); return }
+		if err != nil {
+			util.Fail(w, 500, err.Error())
+			return
+		}
 		hash = h
 	}
 	if err := s.ST.UpdateUser(id, in.Username, hash); err != nil {
@@ -186,67 +242,122 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	util.OK(w, u)
 }
 func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
-	if util.Int64(r.PathValue("id")) == auth.User(r).ID { util.Fail(w, 400, "不能删除当前登录用户"); return }
-	if err := s.ST.DeleteUser(util.Int64(r.PathValue("id"))); err != nil { util.Fail(w, 500, err.Error()); return }
+	if util.Int64(r.PathValue("id")) == auth.User(r).ID {
+		util.Fail(w, 400, "不能删除当前登录用户")
+		return
+	}
+	if err := s.ST.DeleteUser(util.Int64(r.PathValue("id"))); err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	util.OK(w, nil)
 }
 func (s *Server) updateUserRole(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Role string }; _ = util.Body(r, &in)
-	if in.Role != "admin" && in.Role != "developer" { util.Fail(w, 400, "无效角色"); return }
-	if err := s.ST.SetUserRole(util.Int64(r.PathValue("id")), in.Role); err != nil { util.Fail(w, 500, err.Error()); return }
+	var in struct{ Role string }
+	_ = util.Body(r, &in)
+	if in.Role != "admin" && in.Role != "developer" {
+		util.Fail(w, 400, "无效角色")
+		return
+	}
+	if err := s.ST.SetUserRole(util.Int64(r.PathValue("id")), in.Role); err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	util.OK(w, nil)
 }
 
 // ---------- ssh keys ----------
 
 func maskKey(s string) string {
-	if s == "" { return "" }
-	if len(s) <= 16 { return "****" }
+	if s == "" {
+		return ""
+	}
+	if len(s) <= 16 {
+		return "****"
+	}
 	return s[:8] + "..." + s[len(s)-8:]
 }
 func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) {
-	keys, err := s.ST.ListKeys(); if err != nil { util.Fail(w, 500, err.Error()); return }
+	keys, err := s.ST.ListKeys()
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	if auth.User(r).Role != "admin" {
-		for i := range keys { keys[i].PrivateKey = ""; keys[i].PublicKey = maskKey(keys[i].PublicKey) }
+		for i := range keys {
+			keys[i].PrivateKey = ""
+			keys[i].PublicKey = maskKey(keys[i].PublicKey)
+		}
 	}
 	util.OK(w, keys)
 }
 func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
 	var in model.SSHKey
-	if err := util.Body(r, &in); err != nil { util.Fail(w, 400, "参数错误"); return }
-	if in.Name == "" || in.PrivateKey == "" { util.Fail(w, 400, "名称和私钥不能为空"); return }
-	id, err := s.ST.CreateKey(&in); if err != nil { util.Fail(w, 500, err.Error()); return }
-	k, _ := s.ST.GetKey(id); util.OK(w, k)
+	if err := util.Body(r, &in); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
+	}
+	if in.Name == "" || in.PrivateKey == "" {
+		util.Fail(w, 400, "名称和私钥不能为空")
+		return
+	}
+	id, err := s.ST.CreateKey(&in)
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	k, _ := s.ST.GetKey(id)
+	util.OK(w, k)
 }
 func (s *Server) generateKey(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Name string }; _ = util.Body(r, &in)
-	if in.Name == "" { in.Name = "generated" }
-	dir := s.Cfg.DataDir + "/keys"; _ = util.EnsureDir(dir)
+	var in struct{ Name string }
+	_ = util.Body(r, &in)
+	if in.Name == "" {
+		in.Name = "generated"
+	}
+	dir := s.Cfg.DataDir + "/keys"
+	_ = util.EnsureDir(dir)
 	base := dir + "/gen_" + util.ID()
 	cmd := exec.Command("ssh-keygen", "-t", "ed25519", "-N", "", "-f", base, "-C", in.Name)
-	if out, err := cmd.CombinedOutput(); err != nil { util.Fail(w, 500, "生成失败: "+string(out)); return }
-	priv, _ := os.ReadFile(base); pub, _ := os.ReadFile(base + ".pub")
-	_ = os.Remove(base); _ = os.Remove(base + ".pub")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		util.Fail(w, 500, "生成失败: "+string(out))
+		return
+	}
+	priv, _ := os.ReadFile(base)
+	pub, _ := os.ReadFile(base + ".pub")
+	_ = os.Remove(base)
+	_ = os.Remove(base + ".pub")
 	// 生成后直接入库，避免用户忘记保存导致密钥丢失
 	id, err := s.ST.CreateKey(&model.SSHKey{Name: in.Name, PrivateKey: string(priv), PublicKey: string(pub)})
-	if err != nil { util.Fail(w, 500, "密钥生成成功但保存失败: "+err.Error()); return }
+	if err != nil {
+		util.Fail(w, 500, "密钥生成成功但保存失败: "+err.Error())
+		return
+	}
 	k, _ := s.ST.GetKey(id)
 	util.OK(w, k)
 }
 func (s *Server) renameKey(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Name string }
 	if err := util.Body(r, &in); err != nil || strings.TrimSpace(in.Name) == "" {
-		util.Fail(w, 400, "密钥名称不能为空"); return
+		util.Fail(w, 400, "密钥名称不能为空")
+		return
 	}
 	if _, err := s.ST.Exec(`UPDATE ssh_keys SET name=? WHERE id=?`, strings.TrimSpace(in.Name), util.Int64(r.PathValue("id"))); err != nil {
-		util.Fail(w, 500, err.Error()); return
+		util.Fail(w, 500, err.Error())
+		return
 	}
 	k, err := s.ST.GetKey(util.Int64(r.PathValue("id")))
-	if err != nil { util.Fail(w, 404, "密钥不存在"); return }
+	if err != nil {
+		util.Fail(w, 404, "密钥不存在")
+		return
+	}
 	util.OK(w, k)
 }
 func (s *Server) deleteKey(w http.ResponseWriter, r *http.Request) {
-	if err := s.ST.DeleteKey(util.Int64(r.PathValue("id"))); err != nil { util.Fail(w, 500, err.Error()); return }
+	if err := s.ST.DeleteKey(util.Int64(r.PathValue("id"))); err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	util.OK(w, nil)
 }
 
@@ -255,41 +366,78 @@ func (s *Server) deleteKey(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
 	u := auth.User(r)
 	list, err := s.ST.ListProjects(u.ID, u.Role == "admin")
-	if err != nil { util.Fail(w, 500, err.Error()); return }
-	for i := range list { list[i].MyPermission = s.ST.Can(u.ID, u.Role, list[i].ID) }
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	for i := range list {
+		list[i].MyPermission = s.ST.Can(u.ID, u.Role, list[i].ID)
+	}
 	util.OK(w, list)
 }
 func (s *Server) getProject(w http.ResponseWriter, r *http.Request) {
 	p, err := s.ST.GetProject(util.Int64(r.PathValue("id")))
-	if err != nil { util.Fail(w, 404, "项目不存在"); return }
+	if err != nil {
+		util.Fail(w, 404, "项目不存在")
+		return
+	}
 	u := auth.User(r)
 	p.MyPermission = s.ST.Can(u.ID, u.Role, p.ID)
 	util.OK(w, p)
 }
 func (s *Server) saveProject(w http.ResponseWriter, r *http.Request) {
 	var p model.Project
-	if err := util.Body(r, &p); err != nil { util.Fail(w, 400, "参数错误"); return }
-	if p.Name == "" || p.GitURL == "" { util.Fail(w, 400, "项目名称和 Git 地址不能为空"); return }
-	if p.Dockerfile == "" { p.Dockerfile = "Dockerfile" }
-	if p.Branch == "" { p.Branch = "main" }
-	if p.ImageName == "" { p.ImageName = util.SafeName(p.Name) }
+	if err := util.Body(r, &p); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
+	}
+	if p.Name == "" || p.GitURL == "" {
+		util.Fail(w, 400, "项目名称和 Git 地址不能为空")
+		return
+	}
+	if p.Dockerfile == "" {
+		p.Dockerfile = "Dockerfile"
+	}
+	if p.Branch == "" {
+		p.Branch = "main"
+	}
+	if p.ImageName == "" {
+		p.ImageName = util.SafeName(p.Name)
+	}
 	if p.ID > 0 {
 		// 更新时保留原有 Webhook Secret，避免已有 Webhook 因未传该字段而失效
 		if old, err := s.ST.GetProject(p.ID); err == nil {
-			if p.WebhookSecret == "" { p.WebhookSecret = old.WebhookSecret }
+			if p.WebhookSecret == "" {
+				p.WebhookSecret = old.WebhookSecret
+			}
 		}
-		if p.WebhookSecret == "" { p.WebhookSecret = util.Token() }
-		if err := s.ST.UpdateProject(&p); err != nil { util.Fail(w, 500, err.Error()); return }
+		if p.WebhookSecret == "" {
+			p.WebhookSecret = util.Token()
+		}
+		if err := s.ST.UpdateProject(&p); err != nil {
+			util.Fail(w, 500, err.Error())
+			return
+		}
 	} else {
-		if p.WebhookSecret == "" { p.WebhookSecret = util.Token() }
+		if p.WebhookSecret == "" {
+			p.WebhookSecret = util.Token()
+		}
 		p.CreatedBy = auth.User(r).ID
-		id, err := s.ST.CreateProject(&p); if err != nil { util.Fail(w, 500, err.Error()); return }
+		id, err := s.ST.CreateProject(&p)
+		if err != nil {
+			util.Fail(w, 500, err.Error())
+			return
+		}
 		p.ID = id
 	}
-	got, _ := s.ST.GetProject(p.ID); util.OK(w, got)
+	got, _ := s.ST.GetProject(p.ID)
+	util.OK(w, got)
 }
 func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request) {
-	if err := s.ST.DeleteProject(util.Int64(r.PathValue("id"))); err != nil { util.Fail(w, 500, err.Error()); return }
+	if err := s.ST.DeleteProject(util.Int64(r.PathValue("id"))); err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	util.OK(w, nil)
 }
 
@@ -297,7 +445,10 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listMembers(w http.ResponseWriter, r *http.Request) {
 	m, err := s.ST.ListMembers(util.Int64(r.PathValue("projectID")))
-	if err != nil { util.Fail(w, 500, err.Error()); return }
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	util.OK(w, m)
 }
 func (s *Server) setMember(w http.ResponseWriter, r *http.Request) {
@@ -305,15 +456,25 @@ func (s *Server) setMember(w http.ResponseWriter, r *http.Request) {
 		UserID     int64  `json:"user_id"`
 		Permission string `json:"permission"`
 	}
-	if err := util.Body(r, &in); err != nil { util.Fail(w, 400, "参数错误"); return }
-	if in.Permission != "view" && in.Permission != "build" && in.Permission != "manage" {
-		util.Fail(w, 400, "无效权限"); return
+	if err := util.Body(r, &in); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
 	}
-	if err := s.ST.SetMember(util.Int64(r.PathValue("projectID")), in.UserID, in.Permission); err != nil { util.Fail(w, 500, err.Error()); return }
+	if in.Permission != "view" && in.Permission != "build" && in.Permission != "manage" {
+		util.Fail(w, 400, "无效权限")
+		return
+	}
+	if err := s.ST.SetMember(util.Int64(r.PathValue("projectID")), in.UserID, in.Permission); err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	util.OK(w, nil)
 }
 func (s *Server) removeMember(w http.ResponseWriter, r *http.Request) {
-	if err := s.ST.RemoveMember(util.Int64(r.PathValue("projectID")), util.Int64(r.PathValue("uid"))); err != nil { util.Fail(w, 500, err.Error()); return }
+	if err := s.ST.RemoveMember(util.Int64(r.PathValue("projectID")), util.Int64(r.PathValue("uid"))); err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	util.OK(w, nil)
 }
 
@@ -321,18 +482,31 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listPipelines(w http.ResponseWriter, r *http.Request) {
 	p, err := s.ST.ListPipelines(util.Int64(r.PathValue("projectID")))
-	if err != nil { util.Fail(w, 500, err.Error()); return }
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	util.OK(w, p)
 }
 func (s *Server) savePipeline(w http.ResponseWriter, r *http.Request) {
 	var p model.Pipeline
-	if err := util.Body(r, &p); err != nil { util.Fail(w, 400, "参数错误"); return }
-	if p.Name == "" { p.Name = "默认流水线" }
+	if err := util.Body(r, &p); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
+	}
+	if p.Name == "" {
+		p.Name = "默认流水线"
+	}
 	if p.ID > 0 {
-		old, err := s.ST.GetPipeline(p.ID); if err != nil { util.Fail(w, 404, "流水线不存在"); return }
+		old, err := s.ST.GetPipeline(p.ID)
+		if err != nil {
+			util.Fail(w, 404, "流水线不存在")
+			return
+		}
 		p.ProjectID = old.ProjectID
 	} else if p.ProjectID == 0 {
-		util.Fail(w, 400, "缺少项目 ID"); return
+		util.Fail(w, 400, "缺少项目 ID")
+		return
 	} else {
 		// 每个项目只允许一条流水线：已存在则直接更新它
 		if existing, err := s.ST.ListPipelines(p.ProjectID); err == nil && len(existing) > 0 {
@@ -340,18 +514,32 @@ func (s *Server) savePipeline(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	u := auth.User(r)
-	if s.ST.Can(u.ID, u.Role, p.ProjectID) < 2 { util.Fail(w, 403, "需要项目管理员权限"); return }
-	pid, err := s.ST.SavePipeline(&p); if err != nil { util.Fail(w, 500, err.Error()); return }
-	got, _ := s.ST.GetPipeline(pid); util.OK(w, got)
+	if s.ST.Can(u.ID, u.Role, p.ProjectID) < 2 {
+		util.Fail(w, 403, "需要项目管理员权限")
+		return
+	}
+	pid, err := s.ST.SavePipeline(&p)
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	got, _ := s.ST.GetPipeline(pid)
+	util.OK(w, got)
 }
 func (s *Server) deletePipeline(w http.ResponseWriter, r *http.Request) {
 	id := util.Int64(r.PathValue("id"))
 	p, err := s.ST.GetPipeline(id)
 	if err == nil {
 		u := auth.User(r)
-		if s.ST.Can(u.ID, u.Role, p.ProjectID) < 2 { util.Fail(w, 403, "需要项目管理员权限"); return }
+		if s.ST.Can(u.ID, u.Role, p.ProjectID) < 2 {
+			util.Fail(w, 403, "需要项目管理员权限")
+			return
+		}
 	}
-	if err := s.ST.DeletePipeline(id); err != nil { util.Fail(w, 500, err.Error()); return }
+	if err := s.ST.DeletePipeline(id); err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	util.OK(w, nil)
 }
 
@@ -359,7 +547,10 @@ func (s *Server) deletePipeline(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listBuilds(w http.ResponseWriter, r *http.Request) {
 	b, err := s.ST.ListBuilds(util.Int64(r.PathValue("projectID")), 100)
-	if err != nil { util.Fail(w, 500, err.Error()); return }
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	util.OK(w, b)
 }
 func (s *Server) triggerBuild(w http.ResponseWriter, r *http.Request) {
@@ -370,34 +561,70 @@ func (s *Server) triggerBuild(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = util.Body(r, &in)
 	pipes, err := s.ST.ListPipelines(pid)
-	if err != nil || len(pipes) == 0 { util.Fail(w, 400, "请先创建流水线"); return }
+	if err != nil || len(pipes) == 0 {
+		util.Fail(w, 400, "请先创建流水线")
+		return
+	}
 	var pipe *model.Pipeline
-	if in.PipelineID > 0 { for i := range pipes { if pipes[i].ID == in.PipelineID { pipe = &pipes[i] } } }
-	if pipe == nil { pipe = &pipes[0] }
+	if in.PipelineID > 0 {
+		for i := range pipes {
+			if pipes[i].ID == in.PipelineID {
+				pipe = &pipes[i]
+			}
+		}
+	}
+	if pipe == nil {
+		pipe = &pipes[0]
+	}
 	p, _ := s.ST.GetProject(pid)
-	branch := in.Branch; if branch == "" { branch = p.Branch }
+	branch := in.Branch
+	if branch == "" {
+		branch = p.Branch
+	}
 	u := auth.User(r)
-	res, err := s.ST.Exec(`INSERT INTO builds(project_id,pipeline_id,pipeline_name,trigger,branch,
-		status,created_by,operator,started_at) VALUES(?,?,?,'manual',?,'queued',?,?,?)`,
-		pid, pipe.ID, pipe.Name, branch, u.ID, u.Username, util.Now())
-	if err != nil { util.Fail(w, 500, err.Error()); return }
+	res, err := s.ST.Exec(`INSERT INTO builds(build_no,project_id,pipeline_id,pipeline_name,trigger,branch,
+		status,created_by,operator,started_at)
+		VALUES((SELECT COALESCE(MAX(build_no),0)+1 FROM builds WHERE project_id=?),?,?,?,'manual',?,'queued',?,?,?)`,
+		pid, pid, pipe.ID, pipe.Name, branch, u.ID, u.Username, util.Now())
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	id, _ := res.LastInsertId()
 	s.Engine.Start(id)
-	b, _ := s.ST.GetBuild(id); util.OK(w, b)
+	b, _ := s.ST.GetBuild(id)
+	util.OK(w, b)
 }
 func (s *Server) getBuild(w http.ResponseWriter, r *http.Request) {
 	id := util.Int64(r.PathValue("id"))
-	b, err := s.ST.GetBuild(id); if err != nil { util.Fail(w, 404, "构建不存在"); return }
-	if u := auth.User(r); s.ST.Can(u.ID, u.Role, b.ProjectID) < 0 { util.Fail(w, 403, "无权查看"); return }
+	b, err := s.ST.GetBuild(id)
+	if err != nil {
+		util.Fail(w, 404, "构建不存在")
+		return
+	}
+	if u := auth.User(r); s.ST.Can(u.ID, u.Role, b.ProjectID) < 0 {
+		util.Fail(w, 403, "无权查看")
+		return
+	}
 	b.Steps, _ = s.ST.ListBuildSteps(id)
 	util.OK(w, b)
 }
 func (s *Server) cancelBuild(w http.ResponseWriter, r *http.Request) {
 	id := util.Int64(r.PathValue("id"))
-	b, err := s.ST.GetBuild(id); if err != nil { util.Fail(w, 404, "构建不存在"); return }
+	b, err := s.ST.GetBuild(id)
+	if err != nil {
+		util.Fail(w, 404, "构建不存在")
+		return
+	}
 	u := auth.User(r)
-	if s.ST.Can(u.ID, u.Role, b.ProjectID) < 1 { util.Fail(w, 403, "无权操作"); return }
-	if err := s.Engine.Cancel(id); err != nil { util.Fail(w, 400, err.Error()); return }
+	if s.ST.Can(u.ID, u.Role, b.ProjectID) < 1 {
+		util.Fail(w, 403, "无权操作")
+		return
+	}
+	if err := s.Engine.Cancel(id); err != nil {
+		util.Fail(w, 400, err.Error())
+		return
+	}
 	util.OK(w, nil)
 }
 
@@ -405,19 +632,30 @@ func (s *Server) cancelBuild(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listServers(w http.ResponseWriter, r *http.Request) {
 	v, err := s.ST.ListServers(util.Int64(r.PathValue("projectID")))
-	if err != nil { util.Fail(w, 500, err.Error()); return }
-	for i := range v { v[i].Password = "" }
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	for i := range v {
+		v[i].Password = ""
+	}
 	util.OK(w, v)
 }
 func (s *Server) listAllServers(w http.ResponseWriter, r *http.Request) {
 	u := auth.User(r)
 	all, err := s.ST.ListAllServers()
-	if err != nil { util.Fail(w, 500, err.Error()); return }
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	out := []model.DeployServer{}
 	for _, v := range all {
 		visible := u.Role == "admin"
 		for _, pid := range v.ProjectIDs {
-			if s.ST.Can(u.ID, u.Role, pid) >= 0 { visible = true; break }
+			if s.ST.Can(u.ID, u.Role, pid) >= 0 {
+				visible = true
+				break
+			}
 		}
 		if visible {
 			v.Password = "" // 密码不回传前端
@@ -428,39 +666,81 @@ func (s *Server) listAllServers(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) saveServer(w http.ResponseWriter, r *http.Request) {
 	var v model.DeployServer
-	if err := util.Body(r, &v); err != nil { util.Fail(w, 400, "参数错误"); return }
+	if err := util.Body(r, &v); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
+	}
 	if v.ID > 0 {
-		old, err := s.ST.GetServer(v.ID); if err != nil { util.Fail(w, 404, "服务器不存在"); return }
+		old, err := s.ST.GetServer(v.ID)
+		if err != nil {
+			util.Fail(w, 404, "服务器不存在")
+			return
+		}
 		// 编辑时密码留空表示沿用原密码
-		if v.Password == "" { v.Password = old.Password }
+		if v.Password == "" {
+			v.Password = old.Password
+		}
 	}
 	ids := v.ProjectIDs
-	if len(ids) == 0 { ids = []int64{v.ProjectID} }
+	if len(ids) == 0 {
+		ids = []int64{v.ProjectID}
+	}
 	uniq := []int64{}
 	seen := map[int64]bool{}
-	for _, id := range ids { if id > 0 && !seen[id] { seen[id] = true; uniq = append(uniq, id) } }
-	if len(uniq) == 0 || v.Host == "" { util.Fail(w, 400, "项目和主机地址不能为空"); return }
+	for _, id := range ids {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			uniq = append(uniq, id)
+		}
+	}
+	if len(uniq) == 0 || v.Host == "" {
+		util.Fail(w, 400, "项目和主机地址不能为空")
+		return
+	}
 	v.ProjectIDs = uniq
 	u := auth.User(r)
 	for _, pid := range uniq {
-		if s.ST.Can(u.ID, u.Role, pid) < 2 { util.Fail(w, 403, "需要对所有关联项目拥有管理权限"); return }
+		if s.ST.Can(u.ID, u.Role, pid) < 2 {
+			util.Fail(w, 403, "需要对所有关联项目拥有管理权限")
+			return
+		}
 	}
-	newID, err := s.ST.SaveServer(&v); if err != nil { util.Fail(w, 500, err.Error()); return }
-	if v.ID == 0 { v.ID = newID }
+	newID, err := s.ST.SaveServer(&v)
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
+	if v.ID == 0 {
+		v.ID = newID
+	}
 	got, _ := s.ST.GetServer(v.ID)
-	if got != nil { got.Password = "" }
+	if got != nil {
+		got.Password = ""
+	}
 	util.OK(w, got)
 }
 func (s *Server) deleteServer(w http.ResponseWriter, r *http.Request) {
 	v, err := s.ST.GetServer(util.Int64(r.PathValue("id")))
-	if err != nil { util.Fail(w, 404, "服务器不存在"); return }
+	if err != nil {
+		util.Fail(w, 404, "服务器不存在")
+		return
+	}
 	u := auth.User(r)
 	allowed := false
 	for _, pid := range v.ProjectIDs {
-		if s.ST.Can(u.ID, u.Role, pid) >= 2 { allowed = true; break }
+		if s.ST.Can(u.ID, u.Role, pid) >= 2 {
+			allowed = true
+			break
+		}
 	}
-	if !allowed { util.Fail(w, 403, "需要项目管理员权限"); return }
-	if err := s.ST.DeleteServer(v.ID); err != nil { util.Fail(w, 500, err.Error()); return }
+	if !allowed {
+		util.Fail(w, 403, "需要项目管理员权限")
+		return
+	}
+	if err := s.ST.DeleteServer(v.ID); err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	util.OK(w, nil)
 }
 
@@ -468,16 +748,28 @@ func (s *Server) deleteServer(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listRecords(w http.ResponseWriter, r *http.Request) {
 	v, err := s.ST.ListRecords(util.Int64(r.PathValue("projectID")), 0, 100)
-	if err != nil { util.Fail(w, 500, err.Error()); return }
+	if err != nil {
+		util.Fail(w, 500, err.Error())
+		return
+	}
 	util.OK(w, v)
 }
 func (s *Server) rollback(w http.ResponseWriter, r *http.Request) {
 	rec, err := s.ST.GetRecord(util.Int64(r.PathValue("id")))
-	if err != nil { util.Fail(w, 404, "记录不存在"); return }
+	if err != nil {
+		util.Fail(w, 404, "记录不存在")
+		return
+	}
 	u := auth.User(r)
-	if s.ST.Can(u.ID, u.Role, rec.ProjectID) < 2 { util.Fail(w, 403, "需要项目管理员权限才能回滚"); return }
+	if s.ST.Can(u.ID, u.Role, rec.ProjectID) < 2 {
+		util.Fail(w, 403, "需要项目管理员权限才能回滚")
+		return
+	}
 	out, err := s.Engine.Deploy.Rollback(rec, u.Username, func(string) {})
-	if err != nil { util.Fail(w, 500, "回滚失败: "+err.Error()+"\n"+out); return }
+	if err != nil {
+		util.Fail(w, 500, "回滚失败: "+err.Error()+"\n"+out)
+		return
+	}
 	util.OK(w, map[string]any{"message": "回滚完成", "output": out})
 }
 
@@ -487,10 +779,14 @@ func (s *Server) workspaceStats(w http.ResponseWriter, r *http.Request) {
 	util.OK(w, s.Engine.WorkspaceStats())
 }
 func (s *Server) cleanupWorkspaces(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Keep *int `json:"keep"` }
+	var in struct {
+		Keep *int `json:"keep"`
+	}
 	_ = util.Body(r, &in)
 	keep := 5
-	if in.Keep != nil { keep = *in.Keep }
+	if in.Keep != nil {
+		keep = *in.Keep
+	}
 	removed, freed, details := s.Engine.CleanupWorkspaces(keep)
 	util.OK(w, map[string]any{"removed": removed, "freed_bytes": freed, "freed": fmtHuman(freed), "details": details})
 }
@@ -501,9 +797,14 @@ func (s *Server) clearWorkspaces(w http.ResponseWriter, r *http.Request) {
 
 func fmtHuman(b int64) string {
 	const unit = 1024
-	if b < unit { return fmt.Sprintf("%d B", b) }
+	if b < unit {
+		return fmt.Sprintf("%d B", b)
+	}
 	div, exp := int64(unit), 0
-	for n := b / unit; n >= unit; n /= unit { div *= unit; exp++ }
+	for n := b / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
 	return fmt.Sprintf("%.1f %cB", float64(b)/float64(div), "KMGTPE"[exp])
 }
 
@@ -514,6 +815,24 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---------- SPA ----------
+
+func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
+	util.OK(w, map[string]any{"max_concurrent_builds": s.Engine.MaxConcurrentBuilds()})
+}
+func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		MaxConcurrentBuilds int `json:"max_concurrent_builds"`
+	}
+	if err := util.Body(r, &in); err != nil {
+		util.Fail(w, 400, "参数错误")
+		return
+	}
+	if err := s.Engine.SetMaxConcurrentBuilds(in.MaxConcurrentBuilds); err != nil {
+		util.Fail(w, 400, err.Error())
+		return
+	}
+	util.OK(w, map[string]any{"max_concurrent_builds": s.Engine.MaxConcurrentBuilds()})
+}
 
 func (s *Server) spa() http.HandlerFunc {
 	dist, err := fs.Sub(web.FS(), "dist")
@@ -528,12 +847,17 @@ func (s *Server) spa() http.HandlerFunc {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		modTime := time.Time{}
-		if indexInfo != nil { modTime = indexInfo.ModTime() }
+		if indexInfo != nil {
+			modTime = indexInfo.ModTime()
+		}
 		http.ServeContent(w, r, "index.html", modTime, bytes.NewReader(indexData))
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") { util.Fail(w, 404, "接口不存在"); return }
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			util.Fail(w, 404, "接口不存在")
+			return
+		}
 		rel := strings.TrimPrefix(r.URL.Path, "/")
 		if rel == "" || rel == "index.html" {
 			serveIndex(w, r)

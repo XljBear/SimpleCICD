@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import { useAuth } from '../stores'
@@ -10,12 +10,31 @@ const stats = ref<WorkspaceStats | null>(null)
 const keep = ref(5)
 const loading = ref(false)
 const result = ref<CleanupResult | null>(null)
+const settingsSaving = ref(false)
+const settings = reactive({ max_concurrent_builds: 1 })
 
 async function load() {
   loading.value = true
-  try { stats.value = await api.workspaces.stats() }
-  catch (e: any) { ElMessage.error(e.message) }
+  try {
+    stats.value = await api.workspaces.stats()
+    if (auth.isAdmin) {
+      settings.max_concurrent_builds = (await api.settings.get()).max_concurrent_builds
+    }
+  } catch (e: any) { ElMessage.error(e.message) }
   finally { loading.value = false }
+}
+async function saveSettings() {
+  if (settings.max_concurrent_builds < 1 || settings.max_concurrent_builds > 20) {
+    ElMessage.warning('同时构建数量需在 1 到 20 之间')
+    return
+  }
+  settingsSaving.value = true
+  try {
+    const updated = await api.settings.update(settings.max_concurrent_builds)
+    settings.max_concurrent_builds = updated.max_concurrent_builds
+    ElMessage.success('已保存，设置立即生效')
+  } catch (e: any) { ElMessage.error(e.message) }
+  finally { settingsSaving.value = false }
 }
 async function cleanup() {
   if (keep.value < 0) { ElMessage.warning('保留数量不能为负数'); return }
@@ -65,6 +84,16 @@ onMounted(load)
       <div class="card stat-card">
         <div class="stat-label">最近工作区</div>
         <div class="stat-value small">{{ stats?.newest_at || '-' }}</div>
+      </div>
+    </div>
+
+    <div v-if="auth.isAdmin" class="card mt16">
+      <h3 style="margin:0 0 6px">构建并发设置</h3>
+      <p class="muted small">控制系统允许同时运行的构建数量。调小后已运行的构建不受影响，排队的构建会等待空闲槽位。</p>
+      <div class="row mt16 wrap" style="gap:10px">
+        <span class="small">同时构建数量</span>
+        <el-input-number v-model="settings.max_concurrent_builds" :min="1" :max="20" size="small" />
+        <el-button type="primary" size="small" :loading="settingsSaving" @click="saveSettings">保存设置</el-button>
       </div>
     </div>
 

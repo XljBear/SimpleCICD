@@ -90,6 +90,7 @@ func (s *Store) migrate() error {
 		)`,
 		`CREATE TABLE IF NOT EXISTS builds (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			build_no INTEGER NOT NULL DEFAULT 0,
 			project_id INTEGER NOT NULL,
 			pipeline_id INTEGER NOT NULL,
 			pipeline_name TEXT NOT NULL DEFAULT '',
@@ -182,17 +183,29 @@ func (s *Store) migrate() error {
 		`ALTER TABLE projects ADD COLUMN port_mappings TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE projects ADD COLUMN compose_file TEXT NOT NULL DEFAULT 'docker-compose.yml'`,
 		`ALTER TABLE projects ADD COLUMN compose_service TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE builds ADD COLUMN build_no INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if _, err := s.db.Exec(alter); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return fmt.Errorf("migrate: %w", err)
 		}
 	}
+	// 存量构建按项目内创建顺序回填编号；新构建由插入 SQL 计算下一个编号。
+	_, _ = s.db.Exec(`UPDATE builds SET build_no = (
+		SELECT COUNT(*) FROM builds b WHERE b.project_id = builds.project_id AND b.id <= builds.id
+	) WHERE build_no = 0`)
+	_, _ = s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_builds_project_no ON builds(project_id, build_no)`)
+	// 同一项目同一分支同一 commit 只允许一次 Webhook 构建，避免并发重复触发。
+	// 若旧库已存在重复记录，SQLite 会拒绝创建该索引；此处不影响服务启动。
+	_, _ = s.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_builds_webhook_commit
+		ON builds(project_id, branch, commit_hash)
+		WHERE trigger='webhook' AND commit_hash<>''`)
+
 	// 一次性迁移：把旧服务器上配置的部署目录/方式等回填到关联项目，避免升级后配置丢失
 	var migrated string
 	_ = s.db.QueryRow(`SELECT value FROM settings WHERE key='deploy_cfg_migrated'`).Scan(&migrated)
 	if migrated != "1" {
 		type serverDeploy struct {
-			pid                                      int64
+			pid                                       int64
 			path, cname, dtype, pmap, cfile, cservice string
 		}
 		items := []serverDeploy{}
@@ -253,12 +266,16 @@ func (s *Store) GetUserByID(id int64) (*model.User, error) {
 }
 func (s *Store) ListUsers() ([]model.User, error) {
 	rows, err := s.Query(`SELECT id,username,role,created_at FROM users ORDER BY id`)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
 	out := []model.User{}
 	for rows.Next() {
 		var u model.User
-		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.CreatedAt); err != nil { return nil, err }
+		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.CreatedAt); err != nil {
+			return nil, err
+		}
 		out = append(out, u)
 	}
 	return out, rows.Err()
@@ -266,12 +283,16 @@ func (s *Store) ListUsers() ([]model.User, error) {
 func (s *Store) CreateUser(username, hash, role string) (int64, error) {
 	r, err := s.Exec(`INSERT INTO users(username,password_hash,role,created_at) VALUES(?,?,?,?)`,
 		username, hash, role, util.Now())
-	if err != nil { return 0, err }
+	if err != nil {
+		return 0, err
+	}
 	return r.LastInsertId()
 }
 func (s *Store) DeleteUser(id int64) error {
 	_, err := s.Exec(`DELETE FROM users WHERE id=?`, id)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	_, err = s.Exec(`DELETE FROM project_members WHERE user_id=?`, id)
 	return err
 }
@@ -279,13 +300,22 @@ func (s *Store) SetUserRole(id int64, role string) error {
 	_, err := s.Exec(`UPDATE users SET role=? WHERE id=?`, role, id)
 	return err
 }
+
 // UpdateUser 更新用户名和/或密码哈希；空字符串表示保持原值。
 func (s *Store) UpdateUser(id int64, username, hash string) error {
 	sets := []string{}
 	args := []any{}
-	if username != "" { sets = append(sets, `username=?`); args = append(args, username) }
-	if hash != "" { sets = append(sets, `password_hash=?`); args = append(args, hash) }
-	if len(sets) == 0 { return nil }
+	if username != "" {
+		sets = append(sets, `username=?`)
+		args = append(args, username)
+	}
+	if hash != "" {
+		sets = append(sets, `password_hash=?`)
+		args = append(args, hash)
+	}
+	if len(sets) == 0 {
+		return nil
+	}
 	args = append(args, id)
 	_, err := s.Exec(`UPDATE users SET `+strings.Join(sets, ",")+` WHERE id=?`, args...)
 	return err
@@ -305,12 +335,16 @@ func scanKey(sc interface{ Scan(...any) error }) (*model.SSHKey, error) {
 }
 func (s *Store) ListKeys() ([]model.SSHKey, error) {
 	rows, err := s.Query(`SELECT id,name,private_key,public_key,created_at FROM ssh_keys ORDER BY id`)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
 	out := []model.SSHKey{}
 	for rows.Next() {
 		k, err := scanKey(rows)
-		if err != nil { return nil, err }
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, *k)
 	}
 	return out, rows.Err()
@@ -321,7 +355,9 @@ func (s *Store) GetKey(id int64) (*model.SSHKey, error) {
 func (s *Store) CreateKey(k *model.SSHKey) (int64, error) {
 	r, err := s.Exec(`INSERT INTO ssh_keys(name,private_key,public_key,created_at) VALUES(?,?,?,?)`,
 		k.Name, k.PrivateKey, k.PublicKey, util.Now())
-	if err != nil { return 0, err }
+	if err != nil {
+		return 0, err
+	}
 	return r.LastInsertId()
 }
 func (s *Store) DeleteKey(id int64) error {
@@ -344,11 +380,14 @@ func scanProject(sc interface{ Scan(...any) error }) (*model.Project, error) {
 	}
 	return p, err
 }
+
 const projectCols = `id,name,description,git_url,branch,ssh_key_id,webhook_secret,dockerfile,image_name,created_by,created_at,enabled,
 	deploy_path,container_name,deploy_type,port_mappings,compose_file,compose_service`
+
 func (s *Store) GetProject(id int64) (*model.Project, error) {
 	return scanProject(s.QueryRow(`SELECT `+projectCols+` FROM projects WHERE id=?`, id))
 }
+
 // ListProjects: 管理员看全部，开发人员只看被授权的
 func (s *Store) ListProjects(userID int64, isAdmin bool) ([]model.Project, error) {
 	q := `SELECT p.id,p.name,p.description,p.git_url,p.branch,p.ssh_key_id,
@@ -362,33 +401,47 @@ func (s *Store) ListProjects(userID int64, isAdmin bool) ([]model.Project, error
 	}
 	q += ` ORDER BY p.id DESC`
 	rows, err := s.Query(q, args...)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
 	out := []model.Project{}
 	for rows.Next() {
 		p, err := scanProject(rows)
-		if err != nil { rows.Close(); return nil, err }
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
 		out = append(out, *p)
 	}
-	if err := rows.Err(); err != nil { rows.Close(); return nil, err }
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
 	rows.Close() // 单连接模式下必须先释放结果集
 	for i := range out {
 		_ = s.QueryRow(`SELECT COUNT(*) FROM pipelines WHERE project_id=?`, out[i].ID).Scan(&out[i].PipelineCount)
 		_ = s.QueryRow(`SELECT COUNT(*) FROM project_members WHERE project_id=?`, out[i].ID).Scan(&out[i].MemberCount)
 		// 构建总数与最近一次构建的摘要（状态 / 时间 / commit / 镜像 tag）
 		_ = s.QueryRow(`SELECT COUNT(*) FROM builds WHERE project_id=?`, out[i].ID).Scan(&out[i].BuildCount)
-		_ = s.QueryRow(`SELECT id,status,COALESCE(finished_at,started_at),commit_hash,image_tag,started_at FROM builds
+		_ = s.QueryRow(`SELECT id,build_no,status,COALESCE(finished_at,started_at),commit_hash,image_tag,started_at FROM builds
 			WHERE project_id=? ORDER BY id DESC LIMIT 1`, out[i].ID).
-			Scan(&out[i].LastBuildID, &out[i].LastBuildStatus, &out[i].LastBuildAt, &out[i].LastCommit, &out[i].LastImageTag, &out[i].LastBuildStartedAt)
+			Scan(&out[i].LastBuildID, &out[i].LastBuildNo, &out[i].LastBuildStatus, &out[i].LastBuildAt, &out[i].LastCommit, &out[i].LastImageTag, &out[i].LastBuildStartedAt)
 	}
 	return out, nil
 }
 func (s *Store) CreateProject(p *model.Project) (int64, error) {
 	e := 1
-	if !p.Enabled { e = 0 }
+	if !p.Enabled {
+		e = 0
+	}
 	mb, _ := json.Marshal(p.PortMappings)
-	if p.DeployType == "" { p.DeployType = "run" }
-	if p.ComposeFile == "" { p.ComposeFile = "docker-compose.yml" }
+	if p.DeployType == "" {
+		p.DeployType = "run"
+	}
+	if p.ComposeFile == "" {
+		p.ComposeFile = "docker-compose.yml"
+	}
 	r, err := s.Exec(`INSERT INTO projects(name,description,git_url,branch,ssh_key_id,
 		webhook_secret,dockerfile,image_name,created_by,created_at,enabled,
 		deploy_path,container_name,deploy_type,port_mappings,compose_file,compose_service)
@@ -396,15 +449,23 @@ func (s *Store) CreateProject(p *model.Project) (int64, error) {
 		p.Name, p.Description, p.GitURL, p.Branch, p.SSHKeyID, p.WebhookSecret,
 		p.Dockerfile, p.ImageName, p.CreatedBy, util.Now(), e,
 		p.DeployPath, p.ContainerName, p.DeployType, string(mb), p.ComposeFile, p.ComposeService)
-	if err != nil { return 0, err }
+	if err != nil {
+		return 0, err
+	}
 	return r.LastInsertId()
 }
 func (s *Store) UpdateProject(p *model.Project) error {
 	e := 1
-	if !p.Enabled { e = 0 }
+	if !p.Enabled {
+		e = 0
+	}
 	mb, _ := json.Marshal(p.PortMappings)
-	if p.DeployType == "" { p.DeployType = "run" }
-	if p.ComposeFile == "" { p.ComposeFile = "docker-compose.yml" }
+	if p.DeployType == "" {
+		p.DeployType = "run"
+	}
+	if p.ComposeFile == "" {
+		p.ComposeFile = "docker-compose.yml"
+	}
 	_, err := s.Exec(`UPDATE projects SET name=?,description=?,git_url=?,branch=?,ssh_key_id=?,
 		webhook_secret=?,dockerfile=?,image_name=?,enabled=?,
 		deploy_path=?,container_name=?,deploy_type=?,port_mappings=?,compose_file=?,compose_service=? WHERE id=?`,
@@ -415,7 +476,9 @@ func (s *Store) UpdateProject(p *model.Project) error {
 }
 func (s *Store) DeleteProject(id int64) error {
 	tx, err := s.db.Begin()
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	defer tx.Rollback()
 	for _, q := range []string{
 		`DELETE FROM project_members WHERE project_id=?`,
@@ -423,13 +486,21 @@ func (s *Store) DeleteProject(id int64) error {
 		`DELETE FROM deploy_records WHERE project_id=?`,
 		`DELETE FROM builds WHERE project_id=?`,
 	} {
-		if _, err := tx.Exec(q, id); err != nil { return err }
+		if _, err := tx.Exec(q, id); err != nil {
+			return err
+		}
 	}
 	// 移除服务器与该项目的多对多关联；不再关联任何项目的服务器一并删除
-	if _, err := tx.Exec(`DELETE FROM server_projects WHERE project_id=?`, id); err != nil { return err }
+	if _, err := tx.Exec(`DELETE FROM server_projects WHERE project_id=?`, id); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM deploy_servers WHERE project_id=? AND
-		NOT EXISTS (SELECT 1 FROM server_projects sp WHERE sp.server_id=deploy_servers.id)`, id); err != nil { return err }
-	if _, err := tx.Exec(`DELETE FROM projects WHERE id=?`, id); err != nil { return err }
+		NOT EXISTS (SELECT 1 FROM server_projects sp WHERE sp.server_id=deploy_servers.id)`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM projects WHERE id=?`, id); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 func (s *Store) EnsureWebhookSecret(id int64, secret string) error {
@@ -442,12 +513,16 @@ func (s *Store) EnsureWebhookSecret(id int64, secret string) error {
 func (s *Store) ListMembers(projectID int64) ([]model.ProjectMember, error) {
 	rows, err := s.Query(`SELECT m.id,m.project_id,m.user_id,m.permission,u.username
 		FROM project_members m JOIN users u ON u.id=m.user_id WHERE m.project_id=? ORDER BY m.id`, projectID)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
 	out := []model.ProjectMember{}
 	for rows.Next() {
 		var m model.ProjectMember
-		if err := rows.Scan(&m.ID, &m.ProjectID, &m.UserID, &m.Permission, &m.Username); err != nil { return nil, err }
+		if err := rows.Scan(&m.ID, &m.ProjectID, &m.UserID, &m.Permission, &m.Username); err != nil {
+			return nil, err
+		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -462,16 +537,24 @@ func (s *Store) RemoveMember(projectID, userID int64) error {
 	_, err := s.Exec(`DELETE FROM project_members WHERE project_id=? AND user_id=?`, projectID, userID)
 	return err
 }
+
 // Can 返回用户在项目上的权限等级： admin=3 manage=2 build=1 view=0，无权限=-1
 func (s *Store) Can(userID int64, role string, projectID int64) int {
-	if role == "admin" { return 3 }
+	if role == "admin" {
+		return 3
+	}
 	var p string
 	if err := s.QueryRow(`SELECT permission FROM project_members WHERE project_id=? AND user_id=?`,
-		projectID, userID).Scan(&p); err != nil { return -1 }
+		projectID, userID).Scan(&p); err != nil {
+		return -1
+	}
 	switch p {
-	case "manage": return 2
-	case "build": return 1
-	case "view": return 0
+	case "manage":
+		return 2
+	case "build":
+		return 1
+	case "view":
+		return 0
 	}
 	return -1
 }
@@ -481,12 +564,16 @@ func (s *Store) Can(userID int64, role string, projectID int64) int {
 func (s *Store) ListPipelines(projectID int64) ([]model.Pipeline, error) {
 	rows, err := s.Query(`SELECT id,project_id,name,steps,created_at,updated_at FROM pipelines
 		WHERE project_id=? ORDER BY id`, projectID)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
 	out := []model.Pipeline{}
 	for rows.Next() {
 		p, err := scanPipeline(rows)
-		if err != nil { return nil, err }
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, *p)
 	}
 	return out, rows.Err()
@@ -494,17 +581,25 @@ func (s *Store) ListPipelines(projectID int64) ([]model.Pipeline, error) {
 func scanPipeline(sc interface{ Scan(...any) error }) (*model.Pipeline, error) {
 	p := &model.Pipeline{}
 	var steps string
-	if err := sc.Scan(&p.ID, &p.ProjectID, &p.Name, &steps, &p.CreatedAt, &p.UpdatedAt); err != nil { return nil, err }
-	if err := json.Unmarshal([]byte(steps), &p.Steps); err != nil { p.Steps = []model.Step{} }
+	if err := sc.Scan(&p.ID, &p.ProjectID, &p.Name, &steps, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(steps), &p.Steps); err != nil {
+		p.Steps = []model.Step{}
+	}
 	return p, nil
 }
 func (s *Store) GetPipeline(id int64) (*model.Pipeline, error) {
 	return scanPipeline(s.QueryRow(`SELECT id,project_id,name,steps,created_at,updated_at FROM pipelines WHERE id=?`, id))
 }
 func (s *Store) SavePipeline(p *model.Pipeline) (int64, error) {
-	if p.Steps == nil { p.Steps = []model.Step{} }
+	if p.Steps == nil {
+		p.Steps = []model.Step{}
+	}
 	b, err := json.Marshal(p.Steps)
-	if err != nil { return 0, err }
+	if err != nil {
+		return 0, err
+	}
 	if p.ID > 0 {
 		_, err = s.Exec(`UPDATE pipelines SET name=?,steps=?,updated_at=? WHERE id=? AND project_id=?`,
 			p.Name, string(b), util.Now(), p.ID, p.ProjectID)
@@ -512,7 +607,9 @@ func (s *Store) SavePipeline(p *model.Pipeline) (int64, error) {
 	}
 	r, err := s.Exec(`INSERT INTO pipelines(project_id,name,steps,created_at,updated_at) VALUES(?,?,?,?,?)`,
 		p.ProjectID, p.Name, string(b), util.Now(), util.Now())
-	if err != nil { return 0, err }
+	if err != nil {
+		return 0, err
+	}
 	return r.LastInsertId()
 }
 func (s *Store) DeletePipeline(id int64) error {
@@ -523,38 +620,66 @@ func (s *Store) DeletePipeline(id int64) error {
 // ---------- builds ----------
 
 func (s *Store) CreateBuild(b *model.Build) (int64, error) {
-	r, err := s.Exec(`INSERT INTO builds(project_id,pipeline_id,pipeline_name,trigger,branch,
-		commit_hash,status,created_by,operator,started_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		b.ProjectID, b.PipelineID, b.PipelineName, b.Trigger, b.Branch, b.Commit,
+	r, err := s.Exec(`INSERT INTO builds(build_no,project_id,pipeline_id,pipeline_name,trigger,branch,
+		commit_hash,status,created_by,operator,started_at)
+		VALUES((SELECT COALESCE(MAX(build_no),0)+1 FROM builds WHERE project_id=?),?,?,?,?,?,?,?,?,?,?)`,
+		b.ProjectID, b.ProjectID, b.PipelineID, b.PipelineName, b.Trigger, b.Branch, b.Commit,
 		"queued", b.CreatedBy, b.Operator, util.Now())
-	if err != nil { return 0, err }
+	if err != nil {
+		return 0, err
+	}
 	return r.LastInsertId()
 }
 func scanBuild(sc interface{ Scan(...any) error }) (*model.Build, error) {
 	b := &model.Build{}
-	err := sc.Scan(&b.ID, &b.ProjectID, &b.PipelineID, &b.PipelineName, &b.Trigger, &b.Branch,
+	err := sc.Scan(&b.ID, &b.BuildNo, &b.ProjectID, &b.PipelineID, &b.PipelineName, &b.Trigger, &b.Branch,
 		&b.Commit, &b.Status, &b.ImageTag, &b.CreatedBy, &b.Operator, &b.StartedAt, &b.FinishedAt)
 	return b, err
 }
 func (s *Store) GetBuild(id int64) (*model.Build, error) {
-	return scanBuild(s.QueryRow(`SELECT id,project_id,pipeline_id,pipeline_name,trigger,branch,
+	return scanBuild(s.QueryRow(`SELECT id,build_no,project_id,pipeline_id,pipeline_name,trigger,branch,
 		commit_hash,status,image_tag,created_by,operator,started_at,finished_at FROM builds WHERE id=?`, id))
 }
 func (s *Store) ListBuilds(projectID int64, limit int) ([]model.Build, error) {
-	if limit <= 0 || limit > 200 { limit = 50 }
-	rows, err := s.Query(`SELECT id,project_id,pipeline_id,pipeline_name,trigger,branch,
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.Query(`SELECT id,build_no,project_id,pipeline_id,pipeline_name,trigger,branch,
 		commit_hash,status,image_tag,created_by,operator,started_at,finished_at FROM builds
 		WHERE project_id=? ORDER BY id DESC LIMIT ?`, projectID, limit)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
 	out := []model.Build{}
 	for rows.Next() {
 		b, err := scanBuild(rows)
-		if err != nil { return nil, err }
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, *b)
 	}
 	return out, rows.Err()
 }
+
+// ListActiveBuildIDsByProject 返回该项目仍在排队或运行的其它构建 ID。
+func (s *Store) ListActiveBuildIDsByProject(projectID, excludeID int64) ([]int64, error) {
+	rows, err := s.Query(`SELECT id FROM builds WHERE project_id=? AND id<>? AND status IN ('queued','running') ORDER BY id`, projectID, excludeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) UpdateBuildStatus(id int64, status string) error {
 	q := `UPDATE builds SET status=?`
 	args := []any{status}
@@ -574,17 +699,27 @@ func (s *Store) UpdateBuildResult(id int64, commit, tag string) error {
 
 func (s *Store) CreateBuildStep(st *model.BuildStep) (int64, error) {
 	started := st.StartedAt
-	if started == "" { started = util.Now() }
+	if started == "" {
+		started = util.Now()
+	}
 	r, err := s.Exec(`INSERT INTO build_steps(build_id,step_id,name,type,status,command,started_at)
 		VALUES(?,?,?,?,?,?,?)`, st.BuildID, st.StepID, st.Name, st.Type, st.Status, st.Command, started)
-	if err != nil { return 0, err }
+	if err != nil {
+		return 0, err
+	}
 	return r.LastInsertId()
 }
 func (s *Store) UpdateBuildStep(id int64, status, started, finished string) error {
 	q := `UPDATE build_steps SET status=?`
 	args := []any{status}
-	if started != "" { q += `,started_at=?`; args = append(args, started) }
-	if finished != "" { q += `,finished_at=?`; args = append(args, finished) }
+	if started != "" {
+		q += `,started_at=?`
+		args = append(args, started)
+	}
+	if finished != "" {
+		q += `,finished_at=?`
+		args = append(args, finished)
+	}
 	q += ` WHERE id=?`
 	args = append(args, id)
 	_, err := s.Exec(q, args...)
@@ -597,13 +732,17 @@ func (s *Store) AppendStepOutput(id int64, text string) error {
 func (s *Store) ListBuildSteps(buildID int64) ([]model.BuildStep, error) {
 	rows, err := s.Query(`SELECT id,build_id,step_id,name,type,status,command,output,started_at,finished_at
 		FROM build_steps WHERE build_id=? ORDER BY id`, buildID)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
 	out := []model.BuildStep{}
 	for rows.Next() {
 		var st model.BuildStep
 		if err := rows.Scan(&st.ID, &st.BuildID, &st.StepID, &st.Name, &st.Type, &st.Status,
-			&st.Command, &st.Output, &st.StartedAt, &st.FinishedAt); err != nil { return nil, err }
+			&st.Command, &st.Output, &st.StartedAt, &st.FinishedAt); err != nil {
+			return nil, err
+		}
 		out = append(out, st)
 	}
 	return out, rows.Err()
@@ -618,10 +757,13 @@ func scanServer(sc interface{ Scan(...any) error }) (*model.DeployServer, error)
 	s := &model.DeployServer{}
 	var enabled int
 	if err := sc.Scan(&s.ID, &s.ProjectID, &s.Name, &s.Host, &s.Port, &s.User, &s.AuthType, &s.SSHKeyID,
-		&s.Password, &enabled); err != nil { return nil, err }
+		&s.Password, &enabled); err != nil {
+		return nil, err
+	}
 	s.Enabled = enabled == 1
 	return s, nil
 }
+
 // projectIDs 读取服务器关联的所有项目；无关联时回退到 project_id（兼容旧数据）
 func (s *Store) projectIDs(serverID, fallback int64) []int64 {
 	rows, err := s.Query(`SELECT project_id FROM server_projects WHERE server_id=? ORDER BY project_id`, serverID)
@@ -629,16 +771,24 @@ func (s *Store) projectIDs(serverID, fallback int64) []int64 {
 		out := []int64{}
 		for rows.Next() {
 			var id int64
-			if rows.Scan(&id) == nil { out = append(out, id) }
+			if rows.Scan(&id) == nil {
+				out = append(out, id)
+			}
 		}
 		rows.Close()
-		if len(out) > 0 { return out }
+		if len(out) > 0 {
+			return out
+		}
 	}
-	if fallback > 0 { return []int64{fallback} }
+	if fallback > 0 {
+		return []int64{fallback}
+	}
 	return []int64{}
 }
 func (s *Store) fillProjectIDs(list []model.DeployServer) {
-	for i := range list { list[i].ProjectIDs = s.projectIDs(list[i].ID, list[i].ProjectID) }
+	for i := range list {
+		list[i].ProjectIDs = s.projectIDs(list[i].ID, list[i].ProjectID)
+	}
 }
 
 func (s *Store) ListServers(projectID int64) ([]model.DeployServer, error) {
@@ -646,66 +796,105 @@ func (s *Store) ListServers(projectID int64) ([]model.DeployServer, error) {
 	rows, err := s.Query(`SELECT DISTINCT `+prefixCols("d", serverCols)+` FROM deploy_servers d
 		LEFT JOIN server_projects sp ON sp.server_id=d.id
 		WHERE d.project_id=? OR sp.project_id=? ORDER BY d.id`, projectID, projectID)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	out := []model.DeployServer{}
 	for rows.Next() {
 		v, err := scanServer(rows)
-		if err != nil { rows.Close(); return nil, err }
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
 		out = append(out, *v)
 	}
 	err = rows.Err()
 	rows.Close()
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	s.fillProjectIDs(out)
 	return out, nil
 }
+
 // prefixCols 给列列表加表前缀（用于 JOIN 查询）
 func prefixCols(prefix, cols string) string {
 	parts := strings.Split(cols, ",")
-	for i, p := range parts { parts[i] = prefix + "." + strings.TrimSpace(p) }
+	for i, p := range parts {
+		parts[i] = prefix + "." + strings.TrimSpace(p)
+	}
 	return strings.Join(parts, ",")
 }
+
 // ListAllServers 列出全部服务器（独立管理页用）
 func (s *Store) ListAllServers() ([]model.DeployServer, error) {
-	rows, err := s.Query(`SELECT `+serverCols+` FROM deploy_servers ORDER BY id`)
-	if err != nil { return nil, err }
+	rows, err := s.Query(`SELECT ` + serverCols + ` FROM deploy_servers ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
 	out := []model.DeployServer{}
 	for rows.Next() {
 		v, err := scanServer(rows)
-		if err != nil { rows.Close(); return nil, err }
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
 		out = append(out, *v)
 	}
 	err = rows.Err()
 	rows.Close()
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	s.fillProjectIDs(out)
 	return out, nil
 }
 func (s *Store) GetServer(id int64) (*model.DeployServer, error) {
 	v, err := scanServer(s.QueryRow(`SELECT `+serverCols+` FROM deploy_servers WHERE id=?`, id))
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	v.ProjectIDs = s.projectIDs(v.ID, v.ProjectID)
 	return v, nil
 }
 func (s *Store) SaveServer(v *model.DeployServer) (int64, error) {
 	e := 0
-	if v.Enabled { e = 1 }
-	if v.Port == 0 { v.Port = 22 }
-	if v.User == "" { v.User = "root" }
-	if v.AuthType == "" { v.AuthType = "key" }
+	if v.Enabled {
+		e = 1
+	}
+	if v.Port == 0 {
+		v.Port = 22
+	}
+	if v.User == "" {
+		v.User = "root"
+	}
+	if v.AuthType == "" {
+		v.AuthType = "key"
+	}
 	ids := v.ProjectIDs
-	if len(ids) == 0 && v.ProjectID > 0 { ids = []int64{v.ProjectID} }
+	if len(ids) == 0 && v.ProjectID > 0 {
+		ids = []int64{v.ProjectID}
+	}
 	if len(ids) > 0 {
 		seen := map[int64]bool{}
 		uniq := []int64{}
-		for _, id := range ids { if id > 0 && !seen[id] { seen[id] = true; uniq = append(uniq, id) } }
+		for _, id := range ids {
+			if id > 0 && !seen[id] {
+				seen[id] = true
+				uniq = append(uniq, id)
+			}
+		}
 		ids = uniq
 	}
 	mainProject := int64(0)
-	if len(ids) > 0 { mainProject = ids[0] }
+	if len(ids) > 0 {
+		mainProject = ids[0]
+	}
 
 	tx, err := s.db.Begin()
-	if err != nil { return 0, err }
+	if err != nil {
+		return 0, err
+	}
 	defer tx.Rollback()
 	var serverID int64
 	if v.ID > 0 {
@@ -713,28 +902,46 @@ func (s *Store) SaveServer(v *model.DeployServer) (int64, error) {
 		_, err = tx.Exec(`UPDATE deploy_servers SET project_id=?,name=?,host=?,port=?,user=?,auth_type=?,ssh_key_id=?,
 			password=?,enabled=? WHERE id=?`,
 			mainProject, v.Name, v.Host, v.Port, v.User, v.AuthType, v.SSHKeyID, v.Password, e, v.ID)
-		if err != nil { return 0, err }
+		if err != nil {
+			return 0, err
+		}
 	} else {
 		r, err := tx.Exec(`INSERT INTO deploy_servers(project_id,name,host,port,user,auth_type,ssh_key_id,
 			password,enabled) VALUES(?,?,?,?,?,?,?,?,?)`,
 			mainProject, v.Name, v.Host, v.Port, v.User, v.AuthType, v.SSHKeyID, v.Password, e)
-		if err != nil { return 0, err }
+		if err != nil {
+			return 0, err
+		}
 		serverID, err = r.LastInsertId()
-		if err != nil { return 0, err }
+		if err != nil {
+			return 0, err
+		}
 	}
-	if _, err := tx.Exec(`DELETE FROM server_projects WHERE server_id=?`, serverID); err != nil { return 0, err }
+	if _, err := tx.Exec(`DELETE FROM server_projects WHERE server_id=?`, serverID); err != nil {
+		return 0, err
+	}
 	for _, pid := range ids {
-		if _, err := tx.Exec(`INSERT INTO server_projects(server_id,project_id) VALUES(?,?)`, serverID, pid); err != nil { return 0, err }
+		if _, err := tx.Exec(`INSERT INTO server_projects(server_id,project_id) VALUES(?,?)`, serverID, pid); err != nil {
+			return 0, err
+		}
 	}
-	if err := tx.Commit(); err != nil { return 0, err }
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
 	return serverID, nil
 }
 func (s *Store) DeleteServer(id int64) error {
 	tx, err := s.db.Begin()
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM server_projects WHERE server_id=?`, id); err != nil { return err }
-	if _, err := tx.Exec(`DELETE FROM deploy_servers WHERE id=?`, id); err != nil { return err }
+	if _, err := tx.Exec(`DELETE FROM server_projects WHERE server_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM deploy_servers WHERE id=?`, id); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -745,25 +952,36 @@ func (s *Store) CreateRecord(r *model.DeployRecord) (int64, error) {
 		image_tag,action,status,operator,output,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
 		r.BuildID, r.ProjectID, r.ServerID, r.ServerName, r.ImageTag, r.Action,
 		r.Status, r.Operator, r.Output, util.Now())
-	if err != nil { return 0, err }
+	if err != nil {
+		return 0, err
+	}
 	return res.LastInsertId()
 }
 func (s *Store) ListRecords(projectID, buildID int64, limit int) ([]model.DeployRecord, error) {
-	if limit <= 0 || limit > 200 { limit = 100 }
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
 	q := `SELECT id,build_id,project_id,server_id,server_name,image_tag,action,status,operator,output,created_at
 		FROM deploy_records WHERE project_id=?`
 	args := []any{projectID}
-	if buildID > 0 { q += ` AND build_id=?`; args = append(args, buildID) }
+	if buildID > 0 {
+		q += ` AND build_id=?`
+		args = append(args, buildID)
+	}
 	q += ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limit)
 	rows, err := s.Query(q, args...)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
 	out := []model.DeployRecord{}
 	for rows.Next() {
 		var r model.DeployRecord
 		if err := rows.Scan(&r.ID, &r.BuildID, &r.ProjectID, &r.ServerID, &r.ServerName,
-			&r.ImageTag, &r.Action, &r.Status, &r.Operator, &r.Output, &r.CreatedAt); err != nil { return nil, err }
+			&r.ImageTag, &r.Action, &r.Status, &r.Operator, &r.Output, &r.CreatedAt); err != nil {
+			return nil, err
+		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -780,11 +998,15 @@ func (s *Store) GetRecord(id int64) (*model.DeployRecord, error) {
 // ErrNotFound 统一错误
 var ErrNotFound = errors.New("not found")
 
-func IsNotFound(err error) bool { return errors.Is(err, sql.ErrNoRows) || strings.Contains(err.Error(), "not found") }
+func IsNotFound(err error) bool {
+	return errors.Is(err, sql.ErrNoRows) || strings.Contains(err.Error(), "not found")
+}
 
 // 确保默认管理员存在
 func (s *Store) EnsureAdmin(username, passwordHash string) error {
-	if s.CountUsers() > 0 { return nil }
+	if s.CountUsers() > 0 {
+		return nil
+	}
 	_, err := s.CreateUser(username, passwordHash, "admin")
 	return err
 }

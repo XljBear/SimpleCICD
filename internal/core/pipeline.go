@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -12,27 +13,62 @@ import (
 	"cicd/internal/util"
 )
 
+const (
+	SettingMaxConcurrentBuilds = "max_concurrent_builds"
+	MinConcurrentBuilds        = 1
+	MaxConcurrentBuildsLimit   = 20
+)
+
 type Engine struct {
 	Store   *store.Store
 	Git     *GitService
 	Docker  *DockerService
 	Deploy  *DeployService
-	sem     chan struct{} // 同时只跑一个构建，避免工作区/镜像冲突
-	cancels sync.Map      // buildID -> context.CancelFunc
+	limiter *buildLimiter
+	cancels sync.Map // buildID -> context.CancelFunc
 }
 
 func NewEngine(st *store.Store, root, keyDir string) *Engine {
 	d := &DockerService{}
+	max := MinConcurrentBuilds
+	if v := st.GetSetting(SettingMaxConcurrentBuilds); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= MinConcurrentBuilds && n <= MaxConcurrentBuildsLimit {
+			max = n
+		}
+	}
+	_ = st.SetSetting(SettingMaxConcurrentBuilds, strconv.Itoa(max))
 	return &Engine{
-		Store:  st,
-		Git:    &GitService{Store: st, Root: root + "/workspaces", KeyDir: keyDir},
-		Docker: d,
-		Deploy: &DeployService{Store: st, KeyDir: keyDir, Docker: d},
-		sem:    make(chan struct{}, 1),
+		Store:   st,
+		Git:     &GitService{Store: st, Root: root + "/workspaces", KeyDir: keyDir},
+		Docker:  d,
+		Deploy:  &DeployService{Store: st, KeyDir: keyDir, Docker: d},
+		limiter: newBuildLimiter(max),
 	}
 }
 
-func (e *Engine) Start(buildID int64) { go e.run(buildID) }
+func (e *Engine) MaxConcurrentBuilds() int { return e.limiter.value() }
+
+func (e *Engine) SetMaxConcurrentBuilds(n int) error {
+	if n < MinConcurrentBuilds || n > MaxConcurrentBuildsLimit {
+		return fmt.Errorf("同时构建数量需在 %d 到 %d 之间", MinConcurrentBuilds, MaxConcurrentBuildsLimit)
+	}
+	if err := e.Store.SetSetting(SettingMaxConcurrentBuilds, strconv.Itoa(n)); err != nil {
+		return err
+	}
+	e.limiter.setMax(n)
+	return nil
+}
+
+func (e *Engine) Start(buildID int64) {
+	// 同一项目只保留最新一次构建：先取消该项目其它排队/运行中的构建。
+	if b, err := e.Store.GetBuild(buildID); err == nil {
+		oldIDs, _ := e.Store.ListActiveBuildIDsByProject(b.ProjectID, buildID)
+		for _, id := range oldIDs {
+			_ = e.Cancel(id)
+		}
+	}
+	go e.run(buildID)
+}
 
 func (e *Engine) Cancel(buildID int64) error {
 	b, err := e.Store.GetBuild(buildID)
@@ -44,6 +80,15 @@ func (e *Engine) Cancel(buildID int64) error {
 	}
 	if v, ok := e.cancels.Load(buildID); ok {
 		v.(context.CancelFunc)()
+	}
+	// 立即把当前运行步骤标记为取消，剩余步骤标记为跳过。
+	steps, _ := e.Store.ListBuildSteps(buildID)
+	for _, st := range steps {
+		if st.Status == "running" {
+			_ = e.Store.UpdateBuildStep(st.ID, "canceled", "", util.Now())
+		} else if st.Status == "pending" {
+			_ = e.Store.UpdateBuildStep(st.ID, "skipped", "", "")
+		}
 	}
 	_ = e.Store.UpdateBuildStatus(buildID, "canceled")
 	return nil
@@ -86,8 +131,8 @@ func (w *logWriter) Log(s string) {
 func (w *logWriter) Close() { w.mu.Lock(); w.flush(); w.mu.Unlock() }
 
 func (e *Engine) run(buildID int64) {
-	e.sem <- struct{}{}
-	defer func() { <-e.sem }()
+	e.limiter.acquire()
+	defer e.limiter.release()
 	b, err := e.Store.GetBuild(buildID)
 	if err != nil {
 		return
@@ -118,7 +163,7 @@ func (e *Engine) run(buildID int64) {
 		Status: "running", Command: "git clone " + p.GitURL, StartedAt: util.Now(),
 	})
 	cw := &logWriter{st: e.Store, stepID: coID}
-	ws, commit, err := e.Git.Checkout(p, buildID, b.Branch, cw.Log)
+	ws, commit, err := e.Git.Checkout(ctx, p, buildID, b.Branch, cw.Log)
 	if commit != "" {
 		_ = e.Store.UpdateBuildResult(buildID, commit, b.ImageTag)
 	}
@@ -170,8 +215,10 @@ func (e *Engine) run(buildID int64) {
 			if tag == "" {
 				stepErr = fmt.Errorf("项目未配置镜像名称 image_name，无法构建 Docker 镜像")
 			} else {
-				stepErr = e.Docker.Build(ws, step.Dockerfile, step.Context, tag, w.Log)
+				stepErr = e.Docker.Build(ctx, ws, step.Dockerfile, step.Context, tag, w.Log)
 			}
+		case "http_request":
+			stepErr = e.runHTTPRequest(ctx, step, b, p, w.Log)
 		case "deploy":
 			if tag == "" {
 				stepErr = fmt.Errorf("没有可用的镜像 tag，请先配置并执行 docker_build 步骤")
@@ -265,6 +312,12 @@ func stepDesc(s model.Step) string {
 	switch s.Type {
 	case "script":
 		return s.Command
+	case "http_request":
+		method := strings.ToUpper(strings.TrimSpace(s.Method))
+		if method == "" {
+			method = "GET"
+		}
+		return method + " " + s.URL
 	case "docker_build":
 		return "docker build -f " + s.Dockerfile + " -t <image>:<tag> " + s.Context
 	case "deploy":

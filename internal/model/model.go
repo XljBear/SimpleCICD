@@ -44,13 +44,14 @@ type Project struct {
 	PipelineCount int64 `json:"pipeline_count,omitempty"`
 	MemberCount   int64 `json:"member_count,omitempty"`
 	// 构建摘要
-	BuildCount      int64  `json:"build_count"`
+	BuildCount         int64  `json:"build_count"`
 	LastBuildID        int64  `json:"last_build_id"`
+	LastBuildNo        int64  `json:"last_build_no"`
 	LastBuildStatus    string `json:"last_build_status"`
 	LastBuildAt        string `json:"last_build_at"`
 	LastBuildStartedAt string `json:"last_build_started_at"`
-	LastCommit      string `json:"last_commit"`
-	LastImageTag    string `json:"last_image_tag"`
+	LastCommit         string `json:"last_commit"`
+	LastImageTag       string `json:"last_image_tag"`
 	// 当前登录用户在该项目上的权限：3=管理员 2=管理 1=构建 0=可见 -1=无
 	MyPermission int `json:"my_permission"`
 }
@@ -66,7 +67,7 @@ type ProjectMember struct {
 }
 
 // Step 流水线中的一个步骤
-// type: script | docker_build | deploy
+// type: script | docker_build | deploy | http_request
 type Step struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
@@ -77,6 +78,14 @@ type Step struct {
 	Context    string `json:"context"`     // docker_build: 构建上下文
 	// deploy: 目标服务器 ID 列表；留空表示部署到项目所有启用的服务器
 	ServerIDs []int64 `json:"server_ids,omitempty"`
+
+	// http_request: 自定义网络请求
+	Method       string `json:"method,omitempty"`
+	URL          string `json:"url,omitempty"`
+	Headers      string `json:"headers,omitempty"` // 每行 "Key: Value"
+	Body         string `json:"body,omitempty"`
+	Timeout      int    `json:"timeout,omitempty"`       // 秒，默认 30
+	ExpectStatus int    `json:"expect_status,omitempty"` // 0 表示接受 2xx
 }
 
 // Pipeline 流水线定义
@@ -91,21 +100,22 @@ type Pipeline struct {
 
 // Build 一次构建
 type Build struct {
-	ID          int64       `json:"id"`
-	ProjectID   int64       `json:"project_id"`
-	PipelineID  int64       `json:"pipeline_id"`
-	PipelineName string     `json:"pipeline_name,omitempty"`
-	ProjectName string      `json:"project_name,omitempty"`
-	Trigger     string      `json:"trigger"` // manual | webhook
-	Branch      string      `json:"branch"`
-	Commit      string      `json:"commit"`
-	Status      string      `json:"status"` // queued | running | success | failed | canceled
-	ImageTag    string      `json:"image_tag"`
-	CreatedBy   int64       `json:"created_by"`
-	Operator    string      `json:"operator,omitempty"`
-	StartedAt   string      `json:"started_at"`
-	FinishedAt  string      `json:"finished_at"`
-	Steps       []BuildStep `json:"steps,omitempty"`
+	ID           int64       `json:"id"`
+	BuildNo      int64       `json:"build_no"`
+	ProjectID    int64       `json:"project_id"`
+	PipelineID   int64       `json:"pipeline_id"`
+	PipelineName string      `json:"pipeline_name,omitempty"`
+	ProjectName  string      `json:"project_name,omitempty"`
+	Trigger      string      `json:"trigger"` // manual | webhook
+	Branch       string      `json:"branch"`
+	Commit       string      `json:"commit"`
+	Status       string      `json:"status"` // queued | running | success | failed | canceled
+	ImageTag     string      `json:"image_tag"`
+	CreatedBy    int64       `json:"created_by"`
+	Operator     string      `json:"operator,omitempty"`
+	StartedAt    string      `json:"started_at"`
+	FinishedAt   string      `json:"finished_at"`
+	Steps        []BuildStep `json:"steps,omitempty"`
 }
 
 // BuildStep 构建中某一步的运行结果
@@ -131,17 +141,17 @@ type PortMapping struct {
 
 // DeployServer 部署目标服务器
 type DeployServer struct {
-	ID          int64  `json:"id"`
-	ProjectID   int64  `json:"project_id"` // 兼容：首个项目
-	ProjectIDs  []int64 `json:"project_ids"` // 关联的所有项目（多选）
-	Name        string `json:"name"`
-	Host        string `json:"host"`
-	Port        int    `json:"port"`
-	User        string `json:"user"`
-	AuthType   string `json:"auth_type"` // key | password
-	SSHKeyID   int64  `json:"ssh_key_id"`
-	Password   string `json:"password,omitempty"`
-	Enabled    bool   `json:"enabled"`
+	ID         int64   `json:"id"`
+	ProjectID  int64   `json:"project_id"`  // 兼容：首个项目
+	ProjectIDs []int64 `json:"project_ids"` // 关联的所有项目（多选）
+	Name       string  `json:"name"`
+	Host       string  `json:"host"`
+	Port       int     `json:"port"`
+	User       string  `json:"user"`
+	AuthType   string  `json:"auth_type"` // key | password
+	SSHKeyID   int64   `json:"ssh_key_id"`
+	Password   string  `json:"password,omitempty"`
+	Enabled    bool    `json:"enabled"`
 }
 
 // DeployRecord 部署/回滚记录
@@ -152,8 +162,8 @@ type DeployRecord struct {
 	ServerID   int64  `json:"server_id"`
 	ServerName string `json:"server_name"`
 	ImageTag   string `json:"image_tag"`
-	Action     string `json:"action"`  // deploy | rollback
-	Status     string `json:"status"`  // success | failed
+	Action     string `json:"action"` // deploy | rollback
+	Status     string `json:"status"` // success | failed
 	Operator   string `json:"operator"`
 	Output     string `json:"output"`
 	CreatedAt  string `json:"created_at"`

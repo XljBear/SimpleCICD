@@ -21,10 +21,44 @@ type WebhookService struct {
 }
 
 type hookPayload struct {
-	Ref    string `json:"ref"`
-	After  string `json:"after"`
-	Branch string `json:"branch"`
-	Secret string `json:"secret"`
+	Ref        string `json:"ref"`
+	After      string `json:"after"`
+	Branch     string `json:"branch"`
+	Secret     string `json:"secret"`
+	HookName   string `json:"hook_name"`
+	HeadCommit struct {
+		ID string `json:"id"`
+	} `json:"head_commit"`
+	Commits []struct {
+		ID string `json:"id"`
+	} `json:"commits"`
+}
+
+// isPushWebhook 只接受代码 Push 事件，避免 Gitee 的 Merge Request / Issue / Note 等事件误触发构建。
+func isPushWebhook(r *http.Request, pl hookPayload) bool {
+	if ev := strings.TrimSpace(r.Header.Get("X-Gitee-Event")); ev != "" {
+		return ev == "Push Hook"
+	}
+	if pl.HookName != "" {
+		return pl.HookName == "push_hooks"
+	}
+	return true
+}
+
+// payloadCommit 兼容从 Gitee / GitHub / GitLab payload 中提取本次推送的 commit。
+func payloadCommit(pl hookPayload) string {
+	if pl.After != "" {
+		return pl.After
+	}
+	if pl.HeadCommit.ID != "" {
+		return pl.HeadCommit.ID
+	}
+	for _, c := range pl.Commits {
+		if c.ID != "" {
+			return c.ID
+		}
+	}
+	return ""
 }
 
 // checkWebhookCredential 校验 Webhook 请求凭证。
@@ -89,6 +123,10 @@ func (h *WebhookService) Handle(w http.ResponseWriter, r *http.Request, projectI
 		util.Fail(w, 400, "无效的 JSON")
 		return
 	}
+	if !isPushWebhook(r, pl) {
+		util.OK(w, map[string]any{"triggered": false, "reason": "仅处理 Push Hook 事件"})
+		return
+	}
 	branch := pl.Branch
 	if branch == "" && strings.HasPrefix(pl.Ref, "refs/heads/") {
 		branch = strings.TrimPrefix(pl.Ref, "refs/heads/")
@@ -105,11 +143,16 @@ func (h *WebhookService) Handle(w http.ResponseWriter, r *http.Request, projectI
 		return
 	}
 
-	var lastCommit string
-	_ = h.Store.QueryRow(`SELECT commit_hash FROM builds WHERE project_id=? AND branch=? AND trigger='webhook'
-		AND commit_hash<>'' ORDER BY id DESC LIMIT 1`, projectID, branch).Scan(&lastCommit)
-	if pl.After != "" && pl.After == lastCommit {
-		util.OK(w, map[string]any{"triggered": false, "reason": "该提交已触发过构建", "branch": branch})
+	commit := payloadCommit(pl)
+	if commit == "" {
+		util.OK(w, map[string]any{"triggered": false, "reason": "未获取到 commit，已忽略", "branch": branch})
+		return
+	}
+	var exists int
+	err = h.Store.QueryRow(`SELECT 1 FROM builds WHERE project_id=? AND branch=? AND trigger='webhook'
+		AND commit_hash=? LIMIT 1`, projectID, branch, commit).Scan(&exists)
+	if err == nil {
+		util.OK(w, map[string]any{"triggered": false, "reason": "该提交已触发过构建", "branch": branch, "commit": commit})
 		return
 	}
 
@@ -121,18 +164,23 @@ func (h *WebhookService) Handle(w http.ResponseWriter, r *http.Request, projectI
 	pipe := pipes[0]
 	b := &model.Build{
 		ProjectID: projectID, PipelineID: pipe.ID, PipelineName: pipe.Name,
-		Trigger: "webhook", Branch: branch, Commit: pl.After,
+		Trigger: "webhook", Branch: branch, Commit: commit,
 		CreatedBy: p.CreatedBy, Operator: "webhook", StartedAt: util.Now(),
 	}
-	res, err := h.Store.Exec(`INSERT INTO builds(project_id,pipeline_id,pipeline_name,trigger,branch,commit_hash,
-		status,created_by,operator,started_at) VALUES(?,?,?,?,?,?,'queued',?,?,?)`,
-		b.ProjectID, b.PipelineID, b.PipelineName, b.Trigger, b.Branch, b.Commit,
+	res, err := h.Store.Exec(`INSERT INTO builds(build_no,project_id,pipeline_id,pipeline_name,trigger,branch,commit_hash,
+		status,created_by,operator,started_at)
+		VALUES((SELECT COALESCE(MAX(build_no),0)+1 FROM builds WHERE project_id=?),?,?,?,?,?,?,'queued',?,?,?)`,
+		b.ProjectID, b.ProjectID, b.PipelineID, b.PipelineName, b.Trigger, b.Branch, b.Commit,
 		b.CreatedBy, b.Operator, b.StartedAt)
 	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") || strings.Contains(err.Error(), "idx_builds_webhook_commit") {
+			util.OK(w, map[string]any{"triggered": false, "reason": "该提交已触发过构建", "branch": branch, "commit": commit})
+			return
+		}
 		util.Fail(w, 500, "创建构建失败: "+err.Error())
 		return
 	}
 	id, _ := res.LastInsertId()
 	h.Engine.Start(id)
-	util.OK(w, map[string]any{"triggered": true, "build_id": id, "branch": branch})
+	util.OK(w, map[string]any{"triggered": true, "build_id": id, "branch": branch, "commit": commit})
 }

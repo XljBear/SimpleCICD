@@ -27,13 +27,15 @@
   - 基于 Vue Flow
   - 每个项目一条流水线
   - 固定起始节点「拉取源码」
-  - 支持脚本、Docker 构建、部署节点
+  - 支持脚本、Docker 构建、部署节点、自定义网络请求
   - 支持拖动排序、节点编辑、删除步骤
   - 部署节点可选择目标服务器，不选则部署到项目下所有启用服务器
   - 某一步失败后流水线立即中断，后续步骤标记为跳过
 
 - 构建与日志
   - 支持手动触发和 Webhook 触发
+  - 构建编号按项目独立从 1 开始
+  - 同一项目再次触发构建时，会自动取消该项目仍在进行中的旧构建
   - 分支匹配、commit 去重
   - Webhook 支持 GitHub 签名、GitLab Token、Gitee Token、通用 Token 或请求体 secret
   - 实时查看步骤状态、输出日志、单步耗时和构建总耗时
@@ -156,6 +158,15 @@ CICD_SHELL    覆盖 script 步骤使用的 shell，可选 bash / cmd / powershe
 
 Windows 下会自动把常见 bash 写法转换为 `cmd.exe` 语法，例如 `export KEY=VALUE`、`mkdir -p`、`rm -rf`、`$VAR` / `${VAR}`。复杂 bash 脚本建议在非 Windows 机器执行，或设置 `CICD_SHELL=bash` 并确保系统已安装 Git Bash。
 
+## 系统设置
+
+管理员可在「系统维护」页面配置「同时构建数量」：
+
+- 默认值：`1`
+- 可设置范围：`1` 到 `20`
+- 保存后立即生效，并持久化到 `data/cicd.db` 的 `settings` 表
+- 调小上限不会影响正在运行的构建，排队的构建会等待空闲槽位
+
 ## Webhook 配置
 
 Webhook 地址格式：
@@ -172,7 +183,21 @@ POST http://<host>:<port>/api/webhook/<项目ID>
 - 通用：`X-CICD-Token`
 - 通用 JSON：请求体中包含 `secret`
 
-只有目标分支的推送才会触发构建；相同 commit 默认不会重复触发。停用的项目会忽略 Webhook。
+只有目标分支的 Push 事件才会触发构建；Gitee 的 Merge Request / Issue / Note / Tag Push 等非 Push 事件会被忽略。相同 commit 通过数据库唯一约束去重，并发重复请求也只会触发一次。停用的项目会忽略 Webhook。
+
+## 网络请求步骤
+
+流水线中可以添加「网络请求」步骤，用于通知外部系统、触发审批或调用任意 HTTP API。
+
+- 支持 `GET` / `POST` / `PUT` / `PATCH` / `DELETE` / `HEAD`
+- 可配置请求地址、请求头（每行 `Key: Value`）、请求体、超时（默认 30 秒，最大 300 秒）
+- 可配置期望状态码；不配置时接受任意 `2xx`
+- 响应状态码和响应体会写入构建日志，响应体最多记录 10000 字符
+- 请求地址、请求头和请求体支持以下变量：
+  ```text
+  ${BUILD_ID} ${BUILD_NO} ${PROJECT_ID} ${PROJECT_NAME}
+  ${BRANCH} ${COMMIT} ${IMAGE_TAG} ${TRIGGER} ${OPERATOR}
+  ```
 
 ## 部署说明
 

@@ -89,7 +89,7 @@ onBeforeUnmount(stopPolling)
 <template>
   <div>
     <div class="spread mb16">
-      <div class="muted small">构建状态与日志每 1.5 秒自动刷新；上一步失败后后续步骤将自动跳过。</div>
+      <div class="muted small">构建状态与日志每 1.5 秒自动刷新；同一项目再次触发会取消旧构建，上一步失败后后续步骤将自动跳过。</div>
       <div class="row">
         <el-button :disabled="!canBuild" @click="picking = true">▶ 触发构建</el-button>
         <el-button text @click="load">刷新</el-button>
@@ -97,7 +97,9 @@ onBeforeUnmount(stopPolling)
     </div>
 
     <el-table :data="list" stripe size="small" @row-click="openDetail" style="cursor:pointer">
-      <el-table-column label="#" width="64" prop="id" />
+      <el-table-column label="#" width="64">
+        <template #default="{ row }">{{ row.build_no || row.id }}</template>
+      </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }"><span class="badge" :class="row.status">{{ row.status }}</span></template>
       </el-table-column>
@@ -117,7 +119,7 @@ onBeforeUnmount(stopPolling)
       <el-table-column label="开始时间" width="170"><template #default="{ row }"><span class="small muted">{{ time(row.started_at) }}</span></template></el-table-column>
     </el-table>
 
-    <el-dialog :model-value="!!detail" :title="detail ? `构建 #${detail.id}` : ''" width="900px" @close="detail = null">
+    <el-dialog :model-value="!!detail" :title="detail ? `构建 #${detail.build_no || detail.id}` : ''" width="900px" @close="detail = null">
       <template v-if="detail">
         <div class="spread mb16">
           <div class="row">

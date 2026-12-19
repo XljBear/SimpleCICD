@@ -21,12 +21,20 @@ func main() {
 	flag.Parse()
 	_ = webDir
 
-	if err := util.EnsureDir(*data); err != nil { log.Fatal(err) }
-	if err := util.EnsureDir(*data + "/keys"); err != nil { log.Fatal(err) }
-	if err := util.EnsureDir(*data + "/workspaces"); err != nil { log.Fatal(err) }
+	if err := util.EnsureDir(*data); err != nil {
+		log.Fatal(err)
+	}
+	if err := util.EnsureDir(*data + "/keys"); err != nil {
+		log.Fatal(err)
+	}
+	if err := util.EnsureDir(*data + "/workspaces"); err != nil {
+		log.Fatal(err)
+	}
 
 	st, err := store.Open(*data + "/cicd.db")
-	if err != nil { log.Fatal("数据库初始化失败: ", err) }
+	if err != nil {
+		log.Fatal("数据库初始化失败: ", err)
+	}
 	defer st.Close()
 
 	secret := st.GetSetting("jwt_secret")
@@ -36,8 +44,12 @@ func main() {
 	}
 
 	hash, err := auth.HashPassword(*adminPass)
-	if err != nil { log.Fatal(err) }
-	if err := st.EnsureAdmin(*adminUser, hash); err != nil { log.Fatal(err) }
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := st.EnsureAdmin(*adminUser, hash); err != nil {
+		log.Fatal(err)
+	}
 
 	engine := core.NewEngine(st, *data, *data+"/keys")
 	hook := &core.WebhookService{Store: st, Engine: engine}

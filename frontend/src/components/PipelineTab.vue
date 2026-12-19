@@ -7,7 +7,7 @@ import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import { ElMessage } from 'element-plus'
-import { Delete } from '@element-plus/icons-vue'
+import { Delete, VideoPlay, Box, Promotion, Link, Plus } from '@element-plus/icons-vue'
 import { api, newStep } from '../api'
 import type { DeployServer, Pipeline, Project, Step, StepType } from '../types'
 
@@ -23,6 +23,12 @@ const editing = ref<Step | null>(null)
 const addDialog = ref(false)
 const canManage = computed(() => (props.project.my_permission ?? -1) >= 2)
 const servers = ref<DeployServer[]>([])
+const stepOptions = [
+  { type: 'script' as StepType, title: '执行脚本', desc: '在源码目录执行 Shell 命令，如 npm install、go test', icon: VideoPlay, cls: 'script' },
+  { type: 'docker_build' as StepType, title: '构建 Docker 镜像', desc: 'docker build 并打上版本 tag，需先配置项目镜像名称', icon: Box, cls: 'docker' },
+  { type: 'deploy' as StepType, title: '部署到服务器', desc: '通过 SSH 分发镜像并重启容器，自动保留 7 个历史版本', icon: Promotion, cls: 'deploy' },
+  { type: 'http_request' as StepType, title: '网络请求', desc: '调用自定义 HTTP 接口，可用于通知、审批或触发外部系统', icon: Link, cls: 'http' },
+]
 
 async function loadServers() {
   try { servers.value = await api.servers.list(props.project.id) }
@@ -76,16 +82,26 @@ function editStep(i: number) {
 function confirmStep() {
   if (!editing.value) return
   if (!editing.value.name.trim()) { ElMessage.warning('步骤名称不能为空'); return }
+  if (editing.value.type === 'http_request') {
+    const url = (editing.value.url || '').trim()
+    if (!url) { ElMessage.warning('请填写请求地址'); return }
+    if (!/^https?:\/\//.test(url)) { ElMessage.warning('请求地址必须以 http:// 或 https:// 开头'); return }
+    editing.value.url = url
+    editing.value.method = editing.value.method || 'GET'
+    editing.value.timeout = editing.value.timeout || 30
+    editing.value.expect_status = editing.value.expect_status || 0
+  }
   draft.value[editIndex.value] = editing.value
   editing.value = null
 }
 function removeStep(i: number) { draft.value.splice(i, 1) }
 function typeInfo(t: StepType) {
-  return { script: ['脚本', '#2563eb'], docker_build: ['Docker 构建', '#7c3aed'], deploy: ['部署', '#0891b2'] }[t]
+  return { script: ['脚本', '#2563eb'], docker_build: ['Docker 构建', '#7c3aed'], deploy: ['部署', '#0891b2'], http_request: ['网络请求', '#059669'] }[t]
 }
 function desc(s: Step) {
   if (s.type === 'script') return s.command || '（未配置指令）'
   if (s.type === 'docker_build') return `Dockerfile: ${s.dockerfile || 'Dockerfile'}\n上下文: ${s.context || '.'}`
+  if (s.type === 'http_request') return `${s.method || 'GET'} ${s.url || '（未配置地址）'}\n期望状态: ${s.expect_status || '2xx'}`
   const ids = s.server_ids || []
   if (!ids.length) return `部署镜像到该项目所有启用的服务器，保留最近 7 个历史版本`
   const names = ids.map(id => servers.value.find(x => x.id === id)?.name || ('#' + id)).join('、')
@@ -213,17 +229,38 @@ onMounted(() => { loadServers(); load(); rebuildFlow() })
       <el-button v-if="canManage" type="primary" @click="create">创建流水线</el-button>
     </div>
 
-    <el-dialog v-model="addDialog" title="添加流水线步骤" width="480px">
-      <div class="grid" style="gap:10px">
-        <el-button class="add-opt" @click="addStep('script')">
-          <b>执行脚本</b><span>在源码目录执行任意 shell 指令（如 npm install、go test）</span>
-        </el-button>
-        <el-button class="add-opt" @click="addStep('docker_build')">
-          <b>构建 Docker 镜像</b><span>docker build 并打上版本 tag（需项目配置镜像名称）</span>
-        </el-button>
-        <el-button class="add-opt" @click="addStep('deploy')">
-          <b>部署到服务器</b><span>通过 SSH 分发镜像并重启容器，自动保留 7 个历史版本</span>
-        </el-button>
+    <el-dialog v-model="addDialog" width="640px" class="add-step-dialog" :close-on-click-modal="false">
+      <template #header>
+        <div class="add-step-header">
+          <div class="add-step-header-icon"><el-icon><Plus /></el-icon></div>
+          <div>
+            <div class="add-step-header-title">添加流水线步骤</div>
+            <div class="add-step-header-sub">选择步骤类型，添加后可在流程图中拖动排序</div>
+          </div>
+        </div>
+      </template>
+      <div class="add-step-intro">
+        <div class="add-step-intro-icon"><el-icon><VideoPlay /></el-icon></div>
+        <div>
+          <div class="add-step-intro-title">构建流程由你组合</div>
+          <div class="add-step-intro-desc">每个步骤按顺序执行，上一步失败后后续步骤会自动跳过。</div>
+        </div>
+      </div>
+      <div class="add-step-grid">
+        <button
+          v-for="opt in stepOptions"
+          :key="opt.type"
+          type="button"
+          class="add-step-card"
+          :class="'add-step-card--' + opt.cls"
+          @click="addStep(opt.type)"
+        >
+          <span class="add-step-icon"><el-icon><component :is="opt.icon" /></el-icon></span>
+          <span class="add-step-text">
+            <span class="add-step-title">{{ opt.title }}</span>
+            <span class="add-step-desc">{{ opt.desc }}</span>
+          </span>
+        </button>
       </div>
     </el-dialog>
 
@@ -235,6 +272,7 @@ onMounted(() => { loadServers(); load(); rebuildFlow() })
             <el-option label="执行脚本" value="script" />
             <el-option label="Docker 构建" value="docker_build" />
             <el-option label="部署" value="deploy" />
+            <el-option label="网络请求" value="http_request" />
           </el-select>
         </el-form-item>
         <template v-if="editing.type === 'script'">
@@ -248,6 +286,31 @@ onMounted(() => { loadServers(); load(); rebuildFlow() })
           <el-form-item label="Dockerfile"><el-input v-model="editing.dockerfile" placeholder="Dockerfile" /></el-form-item>
           <el-form-item label="构建上下文"><el-input v-model="editing.context" placeholder="." /></el-form-item>
           <div class="small muted">镜像 tag 由项目配置的镜像名称 + 构建号 + commit 自动生成。</div>
+        </template>
+        <template v-if="editing.type === 'http_request'">
+          <el-form-item label="方法">
+            <el-select v-model="editing.method" style="width:120px">
+              <el-option v-for="m in ['GET','POST','PUT','PATCH','DELETE','HEAD']" :key="m" :label="m" :value="m" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="请求地址">
+            <el-input v-model="editing.url" placeholder="https://example.com/hook" />
+          </el-form-item>
+          <el-form-item label="请求头">
+            <el-input v-model="editing.headers" type="textarea" :rows="4" placeholder="Content-Type: application/json&#10;Authorization: Bearer token" class="mono" />
+            <div class="small muted mt8">每行一个，格式「Key: Value」；# 开头的行会被忽略。</div>
+          </el-form-item>
+          <el-form-item label="请求体">
+            <el-input v-model="editing.body" type="textarea" :rows="5" placeholder='{"project":"${PROJECT_NAME}"}' class="mono" />
+          </el-form-item>
+          <el-form-item label="超时（秒）">
+            <el-input-number v-model="editing.timeout" :min="1" :max="300" />
+          </el-form-item>
+          <el-form-item label="期望状态">
+            <el-input-number v-model="editing.expect_status" :min="0" :max="599" />
+            <div class="small muted mt8">填 0 表示接受任意 2xx 状态码。</div>
+          </el-form-item>
+          <el-alert type="info" :closable="false" title="支持变量：${BUILD_ID}、${BUILD_NO}、${PROJECT_ID}、${PROJECT_NAME}、${BRANCH}、${COMMIT}、${IMAGE_TAG}、${TRIGGER}、${OPERATOR}" />
         </template>
         <template v-if="editing.type === 'deploy'">
           <el-form-item label="目标服务器">
@@ -282,8 +345,35 @@ onMounted(() => { loadServers(); load(); rebuildFlow() })
 .vf-remove { position: absolute; top: 7px; right: 7px; width: 22px; height: 22px; margin: 0; padding: 0;
   opacity: 0; transition: opacity .15s; z-index: 2; }
 .vf-node:hover .vf-remove { opacity: 1; }
-.add-opt { display: flex; flex-direction: column; align-items: flex-start; height: auto; padding: 14px; text-align: left; white-space: normal; }
-.add-opt span { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.add-step-header { display: flex; align-items: center; gap: 12px; }
+.add-step-header-icon { width: 36px; height: 36px; border-radius: 10px; background: linear-gradient(135deg, #3b82f6, #2563eb); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 18px; }
+.add-step-header-title { font-size: 18px; font-weight: 700; color: #0f172a; }
+.add-step-header-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.add-step-intro { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 12px;
+  background: linear-gradient(135deg, #eff6ff, #f5f3ff); margin-bottom: 16px; }
+.add-step-intro-icon { width: 36px; height: 36px; flex: 0 0 36px; border-radius: 10px; background: #fff; color: var(--brand);
+  display: flex; align-items: center; justify-content: center; font-size: 18px; box-shadow: 0 2px 8px rgba(37,99,235,.12); }
+.add-step-intro-title { font-size: 14px; font-weight: 700; color: #0f172a; }
+.add-step-intro-desc { font-size: 12px; color: var(--muted); margin-top: 3px; line-height: 1.5; }
+.add-step-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.add-step-card { position: relative; display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 16px;
+  border: 1px solid var(--border); border-radius: 12px; background: #fff; text-align: left; cursor: pointer;
+  transition: transform .15s, border-color .15s, box-shadow .15s; }
+.add-step-card::after { content: '›'; position: absolute; right: 14px; top: 50%; transform: translateY(-50%); color: #94a3b8; font-size: 22px; line-height: 1; }
+.add-step-card:hover { transform: translateY(-2px); border-color: var(--brand); box-shadow: 0 8px 20px rgba(37,99,235,.12); }
+.add-step-card:hover::after { color: var(--brand); }
+.add-step-icon { width: 38px; height: 38px; flex: 0 0 38px; border-radius: 10px; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 18px; }
+.add-step-card--script .add-step-icon { background: linear-gradient(135deg, #60a5fa, #2563eb); }
+.add-step-card--docker .add-step-icon { background: linear-gradient(135deg, #a78bfa, #7c3aed); }
+.add-step-card--deploy .add-step-icon { background: linear-gradient(135deg, #22d3ee, #0891b2); }
+.add-step-card--http .add-step-icon { background: linear-gradient(135deg, #34d399, #059669); }
+.add-step-text { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding-right: 16px; }
+.add-step-title { font-size: 14px; font-weight: 700; color: #0f172a; }
+.add-step-desc { font-size: 12px; line-height: 1.5; color: var(--muted); }
+:deep(.add-step-dialog .el-dialog__header) { border-bottom: 1px solid var(--border); padding: 18px 24px; margin-right: 0; }
+:deep(.add-step-dialog .el-dialog__body) { padding: 20px 24px 24px; }
+:deep(.add-step-dialog .el-dialog__headerbtn) { top: 18px; right: 20px; }
+@media (max-width: 640px) { .add-step-grid { grid-template-columns: 1fr; } }
 :deep(.vue-flow__node) { cursor: default; }
 :deep(.vue-flow__controls-button) { background: #fff; border-bottom: 1px solid var(--border); }
 </style>

@@ -37,6 +37,7 @@ export interface Project {
   member_count?: number
   build_count?: number
   last_build_id?: number
+  last_build_no?: number
   last_build_status?: string
   last_build_at?: string
   last_build_started_at?: string
@@ -53,7 +54,7 @@ export interface Member {
   permission: 'view' | 'build' | 'manage'
 }
 
-export type StepType = 'script' | 'docker_build' | 'deploy'
+export type StepType = 'script' | 'docker_build' | 'deploy' | 'http_request'
 
 export interface Step {
   id: string
@@ -64,6 +65,12 @@ export interface Step {
   dockerfile: string
   context: string
   server_ids?: number[]
+  method?: string
+  url?: string
+  headers?: string
+  body?: string
+  timeout?: number
+  expect_status?: number
 }
 
 export interface Pipeline {
@@ -89,6 +96,7 @@ export interface BuildStep {
 
 export interface Build {
   id: number
+  build_no?: number
   project_id: number
   pipeline_id: number
   pipeline_name: string
