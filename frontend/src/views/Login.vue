@@ -129,7 +129,7 @@ function back() {
 </template>
 
 <style scoped>
-.login-page { min-height: 100vh; display: flex; align-items: center; justify-content: center;
+.login-page { height: 100vh; overflow-y: auto; display: flex; align-items: center; justify-content: center;
   background: radial-gradient(circle at 20% 10%, #dbeafe, transparent 45%), linear-gradient(135deg,#f8fafc,#eef2ff); }
 .login-card { width: 400px; background: #fff; border-radius: 16px; padding: 40px; box-shadow: 0 12px 40px rgba(30,58,138,.12); }
 .logo { font-size: 30px; font-weight: 800; color: var(--brand); letter-spacing: -1px; }

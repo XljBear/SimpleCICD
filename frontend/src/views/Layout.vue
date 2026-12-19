@@ -30,7 +30,7 @@ function logout() { auth.logout(); router.push('/login') }
       </el-menu>
       <div class="aside-foot small">自托管 CI/CD</div>
     </el-aside>
-    <el-container>
+    <el-container class="content-wrap">
       <el-header class="header">
         <div style="font-weight:600;font-size:15px">{{ title }}</div>
         <div class="row">
@@ -45,13 +45,14 @@ function logout() { auth.logout(); router.push('/login') }
 </template>
 
 <style scoped>
-.layout { min-height: 100vh; }
-.aside { background: #111827; display: flex; flex-direction: column; }
-.brand { height: 60px; display: flex; align-items: center; gap: 10px; color: #fff; padding: 0 20px; font-weight: 600; border-bottom: 1px solid #1f2937; }
+.layout { height: 100vh; overflow: hidden; }
+.aside { background: #111827; display: flex; flex-direction: column; height: 100%; }
+.brand { height: 60px; flex-shrink: 0; display: flex; align-items: center; gap: 10px; color: #fff; padding: 0 20px; font-weight: 600; border-bottom: 1px solid #1f2937; }
 .mark { background: var(--brand); border-radius: 6px; padding: 4px 7px; font-size: 12px; font-weight: 800; }
-.menu { border: none; flex: 1; padding-top: 10px; }
+.menu { border: none; flex: 1; min-height: 0; overflow-y: auto; padding-top: 10px; }
 .menu .el-menu-item.is-active { background: #1e3a8a !important; }
-.aside-foot { color: #64748b; padding: 16px 20px; line-height: 1.7; }
-.header { background: #fff; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; height: 60px; }
-.main { padding: 0; background: var(--bg); }
+.aside-foot { color: #64748b; padding: 16px 20px; line-height: 1.7; flex-shrink: 0; }
+.content-wrap { height: 100%; min-width: 0; display: flex; flex-direction: column; }
+.header { background: #fff; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; height: 60px; flex-shrink: 0; padding: 0 24px; }
+.main { padding: 0; background: var(--bg); flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 </style>
