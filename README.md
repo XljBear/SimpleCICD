@@ -85,8 +85,7 @@
 │   ├── cicd.db             # SQLite 数据库
 │   ├── keys/               # SSH 密钥
 │   └── workspaces/         # 构建工作区
-├── build.sh                # 构建脚本
-├── run.sh                  # 启动脚本
+├── Makefile                # 构建 / 运行 / 测试
 └── .gitignore
 ```
 
@@ -94,42 +93,56 @@
 
 ### 1. 构建
 
-完整构建会先编译前端到 `web/dist/`，再编译后端单文件程序：
+`make`（或 `make all`）会先编译前端到 `web/dist/`，再一次性构建三个平台的可执行程序，输出到 `dist/`：
 
 ```bash
-./build.sh
+make
 ```
 
-如果本地已有 `web/dist/`（例如刚完整构建过），只想重新编译后端：
+产物（默认 AMD64 架构）：
+
+```text
+dist/easycicd-linux-amd64
+dist/easycicd-darwin-amd64
+dist/easycicd-windows-amd64.exe
+```
+
+构建采用最小体积配置：`CGO_ENABLED=0` 静态链接、`-trimpath` 去除本地路径、`-ldflags="-s -w"` 去除符号表与调试信息、`-buildvcs=false` 不嵌入 git 信息。
+
+也可以只构建某个平台（会先确保前端已编译）：
 
 ```bash
-SKIP_FRONTEND=1 ./build.sh
+make build-linux
+make build-darwin
+make build-windows
 ```
 
-`web/dist/` 不纳入 git，新克隆仓库后必须先执行一次完整构建。只有在本地已生成 `web/dist/` 时，才可以直接执行：
+仅重新编译前端：
 
 ```bash
-go build -o cicd-server .
+make frontend
 ```
+
+`web/dist/` 不纳入 git，新克隆仓库后首次构建会自动生成。可用 `make clean` 清理 `dist/` 与 `web/dist/`。
 
 ### 2. 启动
 
+本地直接编译运行（监听 `:18080`，数据目录 `./data`）：
+
 ```bash
-./run.sh
+make run
 ```
 
-默认监听 `http://127.0.0.1:18080`，数据目录为当前项目下的 `data/`。
-
-也可以用环境变量覆盖：
+或使用构建好的二进制（以 linux 为例）：
 
 ```bash
-ADDR=:18080 DATA_DIR=/path/to/data ./run.sh
+./dist/easycicd-linux-amd64 -addr :18080 -data ./data
 ```
 
-或直接使用二进制：
+也可以自定义监听地址和数据目录：
 
 ```bash
-./cicd-server -addr :18080 -data ./data
+./dist/easycicd-linux-amd64 -addr :18080 -data /path/to/data
 ```
 
 默认管理员账号：
@@ -143,7 +156,7 @@ admin / admin123
 ## 命令行参数
 
 ```text
--addr          监听地址，默认 :8080；run.sh 默认使用 :18080
+-addr          监听地址，默认 :8080；make run 默认使用 :18080
 -data          数据目录，默认 ./data
 -web           已废弃，前端已内嵌；保留仅为兼容旧启动命令
 -admin-user    初始管理员用户名，默认 admin
@@ -311,7 +324,7 @@ TOTP 采用 RFC 6238（SHA1 / 30 秒 / 6 位），允许前后各 30 秒的时�
 
 - 所有数据默认保存在 `data/` 下。
 - `.gitignore` 已忽略 `data/`，避免数据库、SSH 密钥和工作区被提交。
-- `web/dist/` 不纳入 git，由 `./build.sh` 构建前端时生成；后端通过 `go:embed` 使用该目录。
+- `web/dist/` 不纳入 git，由 `make frontend` 构建前端时生成；后端通过 `go:embed` 使用该目录。
 - 升级或迁移时，请整体备份 `data/` 目录。
 
 ## 开发注意事项
@@ -332,4 +345,4 @@ npm install
 npm run dev
 ```
 
-修改前端后，执行 `./build.sh` 重新生成 `web/dist/`，再重新编译后端即可。
+修改前端后，执行 `make`（或 `make frontend` 再 `make build-xxx`）重新生成 `web/dist/` 并编译后端即可。

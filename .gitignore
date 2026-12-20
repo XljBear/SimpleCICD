@@ -1,9 +1,14 @@
 # Go 构建产物
 /cicd
 /cicd-server
+/dist/
 *.exe
 *.test
 *.out
+
+# 旧构建/启动脚本已由 Makefile 取代
+/build.sh
+/run.sh
 
 # 运行时数据（数据库、SSH 密钥、构建工作区）
 /data/
@@ -17,7 +22,7 @@ frontend/node_modules/
 frontend/dist/
 frontend/tsconfig.tsbuildinfo
 
-# 前端编译产物，构建时由 build.sh 生成，不纳入版本控制
+# 前端编译产物，构建时由 Makefile 生成，不纳入版本控制
 /web/dist/
 
 # 环境变量与日志
