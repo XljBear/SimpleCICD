@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -75,8 +76,7 @@ func (e *Engine) runRemoteShell(ctx context.Context, s model.Step, b *model.Buil
 		}
 		log(fmt.Sprintf("==== 远程执行服务器 %s ====", srv.Name))
 		log("$ " + script)
-		out, err := e.Deploy.runRemoteWithContext(ctx, p, srv, script, time.Duration(timeout)*time.Second)
-		log(cut(out, 12000))
+		_, err := e.Deploy.runRemoteWithContext(ctx, p, srv, script, time.Duration(timeout)*time.Second, log)
 		if err != nil {
 			return fmt.Errorf("服务器 %s 远程 Shell 失败: %w", srv.Name, err)
 		}
@@ -85,7 +85,8 @@ func (e *Engine) runRemoteShell(ctx context.Context, s model.Step, b *model.Buil
 }
 
 // runRemoteWithContext 执行远程命令，并支持构建取消和超时。
-func (d *DeployService) runRemoteWithContext(ctx context.Context, p *model.Project, s model.DeployServer, script string, timeout time.Duration) (string, error) {
+// 输出同时写入 buf（供调用方汇总）和 log（实时展示）。
+func (d *DeployService) runRemoteWithContext(ctx context.Context, p *model.Project, s model.DeployServer, script string, timeout time.Duration, log func(string)) (string, error) {
 	client, err := d.sshClient(p, s)
 	if err != nil {
 		return "", err
@@ -99,8 +100,11 @@ func (d *DeployService) runRemoteWithContext(ctx context.Context, p *model.Proje
 	defer session.Close()
 
 	var buf bytes.Buffer
-	session.Stdout = &buf
-	session.Stderr = &buf
+	lw := newStreamLogWriter(log)
+	defer lw.Close()
+	out := io.MultiWriter(&buf, lw)
+	session.Stdout = out
+	session.Stderr = out
 
 	done := make(chan error, 1)
 	go func() { done <- session.Run(script) }()
@@ -109,16 +113,19 @@ func (d *DeployService) runRemoteWithContext(ctx context.Context, p *model.Proje
 	defer timer.Stop()
 	select {
 	case err := <-done:
+		lw.Close()
 		return buf.String(), err
 	case <-ctx.Done():
 		_ = session.Close()
 		_ = client.Close()
 		<-done
+		lw.Close()
 		return buf.String(), ctx.Err()
 	case <-timer.C:
 		_ = session.Close()
 		_ = client.Close()
 		<-done
+		lw.Close()
 		return buf.String(), fmt.Errorf("远程命令超时 (%s)", timeout)
 	}
 }

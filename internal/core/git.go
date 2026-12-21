@@ -56,23 +56,20 @@ func (g *GitService) Checkout(ctx context.Context, p *model.Project, buildID int
 	log(fmt.Sprintf("git clone --branch %s --depth 1 %s", branch, p.GitURL))
 	cmd := exec.CommandContext(ctx, "git", "clone", "--branch", branch, "--depth", "1", p.GitURL, ws)
 	cmd.Env = env
-	out, err := cmd.CombinedOutput()
-	log(trim(string(out)))
+	err := runCommandStreaming(cmd, log)
 	if err != nil {
 		// 某些仓库默认分支名不同，退回全量 clone 再切分支
 		log("带分支浅克隆失败，尝试普通 clone 后 checkout")
 		_ = os.RemoveAll(ws)
 		cmd = exec.CommandContext(ctx, "git", "clone", p.GitURL, ws)
 		cmd.Env = env
-		out, err = cmd.CombinedOutput()
-		log(trim(string(out)))
+		err = runCommandStreaming(cmd, log)
 		if err != nil {
 			return "", "", fmt.Errorf("git clone 失败: %w", err)
 		}
 		cmd = exec.CommandContext(ctx, "git", "-C", ws, "checkout", branch)
 		cmd.Env = env
-		out, err = cmd.CombinedOutput()
-		log(trim(string(out)))
+		err = runCommandStreaming(cmd, log)
 		if err != nil {
 			return "", "", fmt.Errorf("git checkout %s 失败: %w", branch, err)
 		}
@@ -80,19 +77,11 @@ func (g *GitService) Checkout(ctx context.Context, p *model.Project, buildID int
 
 	cmd = exec.CommandContext(ctx, "git", "-C", ws, "rev-parse", "--short", "HEAD")
 	cmd.Env = env
-	out, err = cmd.CombinedOutput()
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return ws, "", fmt.Errorf("读取 commit 失败: %w", err)
 	}
 	commit := strings.TrimSpace(string(out))
 	log("源码就绪，commit=" + commit + " 目录=" + ws)
 	return ws, commit, nil
-}
-
-func trim(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) > 20000 {
-		return s[:20000] + "\n...(输出已截断)"
-	}
-	return s
 }

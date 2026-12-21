@@ -99,10 +99,9 @@ func (d *DeployService) Deploy(p *model.Project, b *model.Build, tag, operator s
 			sourceLabel = "镜像仓库"
 		}
 		log(fmt.Sprintf("==== 部署到服务器 %s (%s, 来源: %s) ====", s.Name, mode, sourceLabel))
-		out, err := d.deployOne(p, s, tag, imageSource, reg)
+		out, err := d.deployOne(p, s, tag, imageSource, reg, log)
 		safeOut := red.Redact(out)
 		summary.WriteString(fmt.Sprintf("[%s] %s\n", s.Name, cut(safeOut, 12000)))
-		log(cut(out, 12000)) // log 经 logWriter 再次脱敏，此处保持原样即可
 		status := "success"
 		if err != nil {
 			status = "failed"
@@ -169,9 +168,11 @@ docker ps --filter name=%s --format '{{.ID}} {{.Status}} {{.Ports}}'
 			shQuote(rec.ImageTag), portArgs(p.PortMappings), shQuote(rec.ImageTag), shQuote(container))
 	}
 	log(fmt.Sprintf("回滚服务器 %s 到镜像 %s", srv.Name, rec.ImageTag))
-	out, err := d.remote(client, script)
-	out = cut(out, 20000)
-	log(out)
+	var outBuf bytes.Buffer
+	lw := newStreamLogWriter(log)
+	err = d.remote(client, script, io.MultiWriter(&outBuf, lw))
+	lw.Close()
+	out := cut(outBuf.String(), 20000)
 	status := "success"
 	if err != nil {
 		status = "failed"
@@ -189,7 +190,7 @@ docker ps --filter name=%s --format '{{.ID}} {{.Status}} {{.Ports}}'
 }
 
 // deployOne: 建立连接 -> 获取镜像(本地传输或仓库拉取) -> 远端运行 -> 版本保留
-func (d *DeployService) deployOne(p *model.Project, s model.DeployServer, tag, imageSource string, reg *model.Registry) (string, error) {
+func (d *DeployService) deployOne(p *model.Project, s model.DeployServer, tag, imageSource string, reg *model.Registry, log func(string)) (string, error) {
 	client, err := d.sshClient(p, s)
 	if err != nil {
 		return "", err
@@ -197,7 +198,10 @@ func (d *DeployService) deployOne(p *model.Project, s model.DeployServer, tag, i
 	defer client.Close()
 
 	var buf bytes.Buffer
-	buf.WriteString("已连接到 " + s.Name + "\n")
+	lw := newStreamLogWriter(log)
+	defer lw.Close()
+	out := io.MultiWriter(&buf, lw)
+	_, _ = fmt.Fprintln(out, "已连接到 "+s.Name)
 
 	if imageSource == "registry" {
 		if reg == nil {
@@ -210,27 +214,24 @@ func (d *DeployService) deployOne(p *model.Project, s model.DeployServer, tag, i
 				shQuote(reg.Password), shQuote(reg.Username), shQuote(reg.Address))
 		}
 		pullScript := loginScript + fmt.Sprintf("docker pull %s\n", shQuote(tag))
-		out, err := d.remote(client, pullScript)
-		buf.WriteString(out)
-		if err != nil {
+		if err := d.remote(client, pullScript, out); err != nil {
 			return buf.String(), fmt.Errorf("从镜像仓库拉取失败: %w", err)
 		}
-		buf.WriteString("镜像已从仓库拉取到 " + s.Name + "\n")
+		_, _ = fmt.Fprintln(out, "镜像已从仓库拉取到 "+s.Name)
 	} else {
 		// docker save | 远程 docker load，不依赖外部镜像仓库
-		if err := d.transferImage(client, tag, &buf); err != nil {
+		if err := d.transferImage(client, tag, out); err != nil {
 			return buf.String(), fmt.Errorf("镜像传输失败: %w", err)
 		}
-		buf.WriteString("镜像已传输到 " + s.Name + "\n")
+		_, _ = fmt.Fprintln(out, "镜像已传输到 "+s.Name)
 	}
 
 	// 远端运行 + 版本保留策略
 	script := d.remoteScript(p, s, tag)
-	out, err := d.remote(client, script)
-	buf.WriteString(out)
-	if err != nil {
+	if err := d.remote(client, script, out); err != nil {
 		return buf.String(), err
 	}
+	lw.Close()
 	return buf.String(), nil
 }
 
@@ -391,17 +392,15 @@ func (d *DeployService) sshClient(p *model.Project, s model.DeployServer) (*ssh.
 	return client, nil
 }
 
-func (d *DeployService) remote(client *ssh.Client, script string) (string, error) {
+func (d *DeployService) remote(client *ssh.Client, script string, w io.Writer) error {
 	session, err := client.NewSession()
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer session.Close()
-	var buf bytes.Buffer
-	session.Stdout = &buf
-	session.Stderr = &buf
-	err = session.Run(script)
-	return buf.String(), err
+	session.Stdout = w
+	session.Stderr = w
+	return session.Run(script)
 }
 
 // shQuote 单引号包裹，内部单引号用 '\” 转义

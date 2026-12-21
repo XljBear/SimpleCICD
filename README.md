@@ -39,6 +39,7 @@
   - 分支匹配、commit 去重
   - Webhook 支持 GitHub 签名、GitLab Token、Gitee Token、通用 Token 或请求体 secret
   - 实时查看步骤状态、输出日志、单步耗时和构建总耗时
+  - 拉取源码、Docker 构建/推送、远程部署等长耗时命令按行实时写入日志，不再等命令结束才整块输出
   - 支持取消正在运行/排队的构建
   - 脚本步骤跨平台执行：Linux/macOS 使用 `bash`，Windows 默认使用 `cmd.exe`
 

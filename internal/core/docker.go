@@ -25,15 +25,13 @@ func (d *DockerService) Build(ctx context.Context, workspace, dockerfile, contex
 	df := filepathJoin(workspace, dockerfile)
 	log(fmt.Sprintf("docker build -f %s -t %s %s", dockerfile, tag, contextDir))
 	cmd := exec.CommandContext(ctx, "docker", "build", "-f", df, "-t", tag, buildCtx)
-	out, err := cmd.CombinedOutput()
-	log(limit(string(out)))
+	err := runCommandStreaming(cmd, log)
 	if err != nil && ctx.Err() == nil {
 		// 部分环境（如 Docker Desktop 受限的 HOME）BuildKit 不可用，回退到 legacy builder
 		log("BuildKit 构建失败，尝试使用 legacy builder (DOCKER_BUILDKIT=0)")
 		cmd = exec.CommandContext(ctx, "docker", "build", "-f", df, "-t", tag, buildCtx)
 		cmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=0")
-		out, err = cmd.CombinedOutput()
-		log(limit(string(out)))
+		err = runCommandStreaming(cmd, log)
 		if err != nil {
 			return fmt.Errorf("docker build 失败: %w", err)
 		}
@@ -112,9 +110,7 @@ func (d *DockerService) RegistryPush(ctx context.Context, source, target, addres
 	// 推送
 	log("docker push " + target)
 	cmd = exec.CommandContext(ctx, "docker", "push", target)
-	cmd.Stdout = nil
-	out, err := cmd.CombinedOutput()
-	log(limit(string(out)))
+	err := runCommandStreaming(cmd, log)
 	if err != nil && ctx.Err() == nil {
 		return fmt.Errorf("docker push 失败: %w", err)
 	}
