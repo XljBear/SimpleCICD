@@ -8,31 +8,29 @@ const props = defineProps<{ project: Project }>()
 const list = ref<Build[]>([])
 const detail = ref<Build | null>(null)
 const openSteps = ref<number[]>([])
-const branch = ref('')
-const picking = ref(false)
 const canBuild = computed(() => (props.project.my_permission ?? -1) >= 1)
 let timer: number | undefined
 
 async function load() {
   try {
     list.value = await api.builds.list(props.project.id)
-    if (!branch.value) branch.value = props.project.branch
   } catch (e: any) {
     // 轮询中的偶发失败不应中断后续刷新
     console.warn('构建列表刷新失败', e)
   }
 }
-async function trigger() {
-  const target = branch.value || props.project.branch
+async function build() {
   try {
     await ElMessageBox.confirm(
-      `确定手动触发项目「${props.project.name}」的构建吗？\n分支：${target}\n\n注意：同一项目正在运行的构建会被立即取消。`,
-      '二次确认',
-      { type: 'warning', confirmButtonText: '确认构建', cancelButtonText: '再想想' },
+      `确定要为项目「${props.project.name}」发起手动构建吗？当前正在运行的构建会被取消。`,
+      '发起手动构建',
+      { type: 'info', confirmButtonText: '开始构建', cancelButtonText: '取消' },
     )
   } catch { return }
-  await api.builds.trigger(props.project.id, undefined, target)
-  ElMessage.success('构建已加入队列'); picking.value = false; load()
+  try {
+    await api.builds.trigger(props.project.id, undefined, props.project.branch)
+    ElMessage.success('构建已加入队列'); load()
+  } catch (e: any) { ElMessage.error(e.message) }
 }
 async function openDetail(b: Build) {
   detail.value = await api.builds.get(b.id)
@@ -115,7 +113,7 @@ onBeforeUnmount(stopPolling)
     <div class="spread mb16">
       <div class="muted small">构建状态与日志每 1.5 秒自动刷新；同一项目再次触发会取消旧构建，上一步失败后后续步骤将自动跳过。</div>
       <div class="row">
-        <el-button :disabled="!canBuild" @click="picking = true">▶ 触发构建</el-button>
+        <el-button :disabled="!canBuild" @click="build">▶ 手动构建</el-button>
         <el-button text @click="load">刷新</el-button>
       </div>
     </div>
@@ -171,12 +169,5 @@ onBeforeUnmount(stopPolling)
       </template>
     </el-dialog>
 
-    <el-dialog v-model="picking" title="手动触发构建" width="420px">
-      <el-form label-width="90px">
-        <el-form-item label="构建分支"><el-input v-model="branch" placeholder="main" /></el-form-item>
-      </el-form>
-      <p class="small muted">流水线会从该分支拉取最新源码。</p>
-      <template #footer><el-button @click="picking = false">取消</el-button><el-button type="primary" @click="trigger">开始构建</el-button></template>
-    </el-dialog>
   </div>
 </template>

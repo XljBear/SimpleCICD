@@ -25,6 +25,8 @@ const addToFailure = ref(false)
 const editing = ref<Step | null>(null)
 const addDialog = ref(false)
 const canManage = computed(() => (props.project.my_permission ?? -1) >= 2)
+// 构建权限（≥1）：可构建用户也能手动触发，与构建记录页保持一致
+const canBuild = computed(() => (props.project.my_permission ?? -1) >= 1)
 const servers = ref<DeployServer[]>([])
 const registries = ref<Registry[]>([])
 
@@ -120,17 +122,17 @@ async function save() {
   } catch (e: any) { ElMessage.error(e.message) } finally { saving.value = false }
 }
 async function build() {
-  if (!current.value) { ElMessage.warning('请先创建并保存流水线'); return }
+  if (!current.value) { ElMessage.warning('项目暂无可用流水线，请联系项目管理员配置'); return }
   try {
     await ElMessageBox.confirm(
-      `确定手动触发项目「${props.project.name}」的构建吗？\n分支：${props.project.branch}\n\n注意：同一项目正在运行的构建会被立即取消。`,
-      '二次确认',
-      { type: 'warning', confirmButtonText: '确认构建', cancelButtonText: '再想想' },
+      `确定要为项目「${props.project.name}」发起手动构建吗？当前正在运行的构建会被取消。`,
+      '发起手动构建',
+      { type: 'info', confirmButtonText: '开始构建', cancelButtonText: '取消' },
     )
   } catch { return }
   try {
-    await api.builds.trigger(props.project.id, current.value.id)
-    ElMessage.success('已触发构建'); emit('built')
+    await api.builds.trigger(props.project.id, undefined, props.project.branch)
+    ElMessage.success('构建已加入队列'); emit('built')
   } catch (e: any) { ElMessage.error(e.message) }
 }
 
@@ -295,7 +297,7 @@ onMounted(async () => {
       </div>
       <div class="row">
         <el-button type="primary" :disabled="!canManage || !dirty" :loading="saving" @click="save">保存流水线</el-button>
-        <el-button type="success" :disabled="!canManage || !current || dirty" @click="build">▶ 手动构建</el-button>
+        <el-button type="success" :disabled="!canBuild || !current || dirty" @click="build">▶ 手动构建</el-button>
       </div>
     </div>
 
