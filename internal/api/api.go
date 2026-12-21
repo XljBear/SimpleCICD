@@ -70,6 +70,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/projects/{id}", s.proj(0, s.getProject))
 	mux.Handle("PUT /api/projects/{id}", s.proj(2, s.saveProject))
 	mux.Handle("POST /api/projects/{id}/webhook-secret/reset", s.proj(2, s.resetWebhookSecret))
+	mux.Handle("GET /api/projects/{id}/images", s.proj(0, s.projectImages))
+	mux.Handle("POST /api/projects/{id}/images/cleanup", s.proj(2, s.cleanProjectImages))
 	mux.Handle("DELETE /api/projects/{id}", s.admin(s.deleteProject))
 
 	mux.Handle("GET /api/projects/{projectID}/members", s.proj(0, s.listMembers))
@@ -845,6 +847,8 @@ func (s *Server) saveProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.ID = id
+		// 新项目默认带一条空流水线，用户无需手动创建即可配置步骤或触发构建
+		_, _ = s.ST.SavePipeline(&model.Pipeline{ProjectID: id, Name: "默认流水线"})
 	}
 	got, _ := s.ST.GetProject(p.ID)
 	util.OK(w, got)
@@ -863,6 +867,38 @@ func (s *Server) resetWebhookSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	util.OK(w, map[string]any{"webhook_secret": secret})
+}
+
+// projectImages 列出本项目在本地构建机上残留的构建镜像（只读，项目成员可看）。
+func (s *Server) projectImages(w http.ResponseWriter, r *http.Request) {
+	p, err := s.ST.GetProject(util.Int64(r.PathValue("id")))
+	if err != nil {
+		util.Fail(w, 404, "项目不存在")
+		return
+	}
+	util.OK(w, s.Engine.Docker.ProjectImages(r.Context(), p.ImageName))
+}
+
+// cleanProjectImages 清理本项目在本地构建机上的旧构建镜像，保留最近 keep 个（项目管理员）。
+func (s *Server) cleanProjectImages(w http.ResponseWriter, r *http.Request) {
+	p, err := s.ST.GetProject(util.Int64(r.PathValue("id")))
+	if err != nil {
+		util.Fail(w, 404, "项目不存在")
+		return
+	}
+	var in struct {
+		Keep *int `json:"keep"`
+	}
+	_ = util.Body(r, &in)
+	keep := 7
+	if in.Keep != nil {
+		keep = *in.Keep
+	}
+	if keep < 0 || keep > 100 {
+		util.Fail(w, 400, "保留数量需在 0 到 100 之间")
+		return
+	}
+	util.OK(w, s.Engine.Docker.CleanProjectImages(r.Context(), p.ImageName, keep))
 }
 
 func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request) {

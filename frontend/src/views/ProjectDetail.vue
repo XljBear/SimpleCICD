@@ -7,6 +7,7 @@ import { api } from '../api'
 import { useAuth } from '../stores'
 import type { Project } from '../types'
 import MembersTab from '../components/MembersTab.vue'
+import ImagesTab from '../components/ImagesTab.vue'
 import VariablesTab from '../components/VariablesTab.vue'
 import PipelineTab from '../components/PipelineTab.vue'
 import BuildsTab from '../components/BuildsTab.vue'
@@ -181,6 +182,7 @@ onMounted(load)
       </el-tab-pane>
       <el-tab-pane label="部署服务器" name="servers"><ServersTab :project="p" /></el-tab-pane>
       <el-tab-pane label="构建变量" name="variables"><VariablesTab :project="p" /></el-tab-pane>
+      <el-tab-pane label="本地镜像" name="images"><ImagesTab :project="p" /></el-tab-pane>
       <el-tab-pane label="历史版本 / 回滚" name="records"><RecordsTab :project="p" /></el-tab-pane>
       <el-tab-pane label="成员与权限" name="members"><MembersTab :project="p" /></el-tab-pane>
       <el-tab-pane label="项目设置" name="settings">

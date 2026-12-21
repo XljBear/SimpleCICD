@@ -14,8 +14,13 @@ const canBuild = computed(() => (props.project.my_permission ?? -1) >= 1)
 let timer: number | undefined
 
 async function load() {
-  list.value = await api.builds.list(props.project.id)
-  if (!branch.value) branch.value = props.project.branch
+  try {
+    list.value = await api.builds.list(props.project.id)
+    if (!branch.value) branch.value = props.project.branch
+  } catch (e: any) {
+    // 轮询中的偶发失败不应中断后续刷新
+    console.warn('构建列表刷新失败', e)
+  }
 }
 async function trigger() {
   const target = branch.value || props.project.branch
@@ -36,21 +41,32 @@ async function openDetail(b: Build) {
 }
 async function refreshDetail() {
   if (!detail.value) return
-  const running = detail.value.status === 'running' || detail.value.status === 'queued'
-  detail.value = await api.builds.get(detail.value.id)
-  nextTick(scrollLogs)
-  if (!running && (detail.value.status === 'success' || detail.value.status === 'failed' || detail.value.status === 'canceled')) {
-    stopPolling()
+  // 已结束的构建不再重复请求详情，但绝不能停止列表轮询（列表仍可能有新构建）
+  const status = detail.value.status
+  if (status !== 'running' && status !== 'queued') return
+  try {
+    detail.value = await api.builds.get(detail.value.id)
+    nextTick(scrollLogs)
+  } catch (e: any) {
+    console.warn('构建详情刷新失败', e)
   }
 }
 function scrollLogs() {
   document.querySelectorAll('.log-box').forEach(el => { el.scrollTop = el.scrollHeight })
 }
+let polling = false
 function startPolling() {
   stopPolling()
   timer = window.setInterval(async () => {
-    await load()
-    if (detail.value) await refreshDetail()
+    // 页面不可见或上一轮未完成时跳过，避免请求堆积与竞态
+    if (document.visibilityState !== 'visible' || polling) return
+    polling = true
+    try {
+      await load()
+      if (detail.value) await refreshDetail()
+    } finally {
+      polling = false
+    }
   }, 1500)
 }
 function stopPolling() { if (timer) { window.clearInterval(timer); timer = undefined } }

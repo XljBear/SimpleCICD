@@ -1,6 +1,6 @@
 import type {
   ApiResp, Build,   DeployRecord, DeployServer, Member, Pipeline,
-  Project, SSHKey, Step, User, WorkspaceStats, CleanupResult, BuildVariable, Registry, ProjectVariable, DockerStats,
+  Project, SSHKey, Step, User, WorkspaceStats, CleanupResult, BuildVariable, Registry, ProjectVariable, DockerStats, ProjectImageStats, ProjectImageCleanResult,
   LoginResult, TwoFAStatus, TwoFASetup,
 } from './types'
 
@@ -62,6 +62,8 @@ export const api = {
     get: (id: number) => get<Project>(`/api/projects/${id}`),
     save: (p: Partial<Project>) => p.id ? put<Project>(`/api/projects/${p.id}`, p) : post<Project>('/api/projects', p),
     resetWebhookSecret: (id: number) => post<{ webhook_secret: string }>(`/api/projects/${id}/webhook-secret/reset`, {}),
+    images: (id: number) => get<ProjectImageStats>(`/api/projects/${id}/images`),
+    cleanImages: (id: number, keep: number) => post<ProjectImageCleanResult>(`/api/projects/${id}/images/cleanup`, { keep }),
     remove: (id: number) => del(`/api/projects/${id}`),
     members: (id: number) => get<Member[]>(`/api/projects/${id}/members`),
     addMember: (id: number, user_id: number, permission: string) => post(`/api/projects/${id}/members`, { user_id, permission }),

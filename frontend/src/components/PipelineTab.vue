@@ -83,8 +83,15 @@ const { fitView: fitMain } = useVueFlow(MAIN_FLOW_ID)
 const { fitView: fitFailure } = useVueFlow(FAILURE_FLOW_ID)
 
 async function load(keepId?: number) {
+  let list = await api.pipelines.list(props.project.id)
+  // 兼容历史项目：没有流水线时自动创建一条，避免用户还需手动点「创建流水线」
+  if (list.length === 0 && canManage.value) {
+    const created = await api.pipelines.save({ project_id: props.project.id, name: PIPE_NAME, steps: [] })
+    list = await api.pipelines.list(props.project.id)
+    if (!list.length) list = [created]
+  }
   // 旧数据里未选择仓库时可能保存为 0，会导致下拉框显示「0」而不是占位文字
-  pipelines.value = (await api.pipelines.list(props.project.id)).map(p => ({
+  pipelines.value = list.map(p => ({
     ...p,
     steps: (p.steps || []).map(s => ({ ...s, registry_id: s.registry_id || undefined })),
     failure_steps: (p.failure_steps || []).map(s => ({ ...s, registry_id: s.registry_id || undefined })),
@@ -96,10 +103,6 @@ async function load(keepId?: number) {
 function resetDraft() {
   draft.value = current.value ? JSON.parse(JSON.stringify(current.value.steps)) : []
   failureDraft.value = current.value ? JSON.parse(JSON.stringify(current.value.failure_steps || [])) : []
-}
-async function create() {
-  const p = await api.pipelines.save({ project_id: props.project.id, name: PIPE_NAME, steps: [] })
-  ElMessage.success('流水线已创建'); await load(p.id)
 }
 const dirty = computed(() =>
   JSON.stringify(draft.value) !== JSON.stringify(current.value?.steps || []) ||
@@ -272,8 +275,14 @@ function onNodeClick({ node }: any, flow: 'main' | 'failure') {
   if (data?.kind === 'add') openAdd(flow === 'failure')
   else if (data?.kind === 'step') editStep(data.index, flow === 'failure')
 }
-watch([draft, failureDraft, canManage, () => props.project.branch], () => { rebuildFlow(); rebuildFailureFlow() }, { deep: true })
-onMounted(() => { loadServers(); loadRegistries(); load(); rebuildFlow(); rebuildFailureFlow() })
+// servers / registries 加载回来后也要重建画布，否则部署/推送步骤的描述会暂时显示 #编号
+watch([draft, failureDraft, canManage, servers, registries, () => props.project.branch], () => { rebuildFlow(); rebuildFailureFlow() }, { deep: true })
+onMounted(async () => {
+  await Promise.all([loadServers(), loadRegistries()])
+  await load()
+  rebuildFlow()
+  rebuildFailureFlow()
+})
 </script>
 
 <template>
@@ -356,9 +365,8 @@ onMounted(() => { loadServers(); loadRegistries(); load(); rebuildFlow(); rebuil
 
     <div v-else class="card empty-pipeline">
       <div class="empty-icon">⚙</div>
-      <h3>还没有流水线</h3>
-      <p class="muted">每个项目配置一条流水线，定义从源码到镜像到部署的完整步骤。</p>
-      <el-button v-if="canManage" type="primary" @click="create">创建流水线</el-button>
+      <h3>流水线加载中或不可用</h3>
+      <p class="muted">每个项目默认带一条流水线，用于定义从源码到镜像到部署的完整步骤。若无权限管理项目，请联系管理员。</p>
     </div>
 
     <el-dialog v-model="addDialog" width="640px" class="add-step-dialog" :close-on-click-modal="false">

@@ -222,6 +222,34 @@ export interface DockerStats {
   reclaimable_size: string
 }
 
+export interface ProjectImage {
+  repository: string
+  tag: string
+  full_ref: string
+  image_id: string
+  build_id: number
+  commit: string
+  size_bytes: number
+  size: string
+  created_at: string
+  dangling: boolean
+}
+export interface ProjectImageStats {
+  available: boolean
+  error?: string
+  image_name: string
+  images: ProjectImage[]
+  total_bytes: number
+  total_size: string
+}
+export interface ProjectImageCleanResult {
+  removed: string[]
+  freed_bytes: number
+  freed: string
+  kept: number
+  error?: string
+}
+
 export interface BuildVariable {
   name: string
   description: string

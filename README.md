@@ -25,7 +25,7 @@
 
 - 图形化流水线
   - 基于 Vue Flow
-  - 每个项目一条流水线
+  - 每个项目一条流水线，创建项目时自动生成，无需手动创建
   - 固定起始节点「拉取源码」
   - 支持脚本、Docker 构建、部署节点、自定义网络请求、远程 Shell、推送镜像到仓库
   - 支持拖动排序、节点编辑、删除步骤
@@ -46,6 +46,7 @@
   - Docker 构建后自动打版本 Tag
   - 镜像传输支持两种方式：本地 `docker save | SSH stdin | docker load`，或通过镜像仓库（先 push，远端再 `docker pull`）
   - 可管理多个 Docker Registry，保存时密码加密存储，配置页可测试连接
+  - 项目「本地镜像」页可查看构建机上该项目的残留镜像，并按保留数清理旧构建版本（不碰 `latest` 与其他项目镜像）
   - BuildKit 权限异常时自动回退 legacy builder
   - 支持 `docker run` 和 `docker compose` 两种部署方式
   - 通过 `.env` 写入 `APP_IMAGE` 和 `IMAGE_TAG`
