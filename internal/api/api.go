@@ -101,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/records/{id}/rollback", s.authn(s.rollback))
 
 	mux.Handle("GET /api/workspaces/stats", s.admin(s.workspaceStats))
+	mux.Handle("GET /api/docker/stats", s.admin(s.dockerStats))
 	mux.Handle("POST /api/workspaces/cleanup", s.admin(s.cleanupWorkspaces))
 	mux.Handle("POST /api/workspaces/clear", s.admin(s.clearWorkspaces))
 
@@ -1224,6 +1225,9 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) workspaceStats(w http.ResponseWriter, r *http.Request) {
 	util.OK(w, s.Engine.WorkspaceStats())
+}
+func (s *Server) dockerStats(w http.ResponseWriter, r *http.Request) {
+	util.OK(w, s.Engine.Docker.DockerDiskUsage(r.Context()))
 }
 func (s *Server) cleanupWorkspaces(w http.ResponseWriter, r *http.Request) {
 	var in struct {

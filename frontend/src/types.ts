@@ -203,6 +203,25 @@ export interface CleanupResult {
   details: string[]
 }
 
+export interface DockerUsageType {
+  type: string
+  total_count: number
+  active_count: number
+  size_bytes: number
+  size: string
+  reclaimable_bytes: number
+  reclaimable_size: string
+}
+export interface DockerStats {
+  available: boolean
+  error?: string
+  items: DockerUsageType[]
+  total_bytes: number
+  total_size: string
+  reclaimable_bytes: number
+  reclaimable_size: string
+}
+
 export interface BuildVariable {
   name: string
   description: string

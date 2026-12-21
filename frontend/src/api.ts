@@ -1,6 +1,6 @@
 import type {
   ApiResp, Build,   DeployRecord, DeployServer, Member, Pipeline,
-  Project, SSHKey, Step, User, WorkspaceStats, CleanupResult, BuildVariable, Registry, ProjectVariable,
+  Project, SSHKey, Step, User, WorkspaceStats, CleanupResult, BuildVariable, Registry, ProjectVariable, DockerStats,
   LoginResult, TwoFAStatus, TwoFASetup,
 } from './types'
 
@@ -102,6 +102,10 @@ export const api = {
     stats: () => get<WorkspaceStats>('/api/workspaces/stats'),
     cleanup: (keep: number) => post<CleanupResult>('/api/workspaces/cleanup', { keep }),
     clear: () => post<CleanupResult>('/api/workspaces/clear', {}),
+  },
+
+  docker: {
+    stats: () => get<DockerStats>('/api/docker/stats'),
   },
 
   settings: {
