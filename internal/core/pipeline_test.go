@@ -17,6 +17,21 @@ func TestBuildImageTagUsesProjectBuildNo(t *testing.T) {
 	}
 }
 
+func TestStepDescRegistryPushFillsProjectImageName(t *testing.T) {
+	e := &Engine{}
+	p := &model.Project{Name: "demo", ImageName: "fatfish"}
+
+	if got, want := e.stepDesc(model.Step{Type: "registry_push"}, p), "推送镜像到仓库: fatfish:构建tag"; got != want {
+		t.Fatalf("stepDesc() = %q, want %q", got, want)
+	}
+	if got, want := e.stepDesc(model.Step{Type: "registry_push"}, &model.Project{Name: "demo"}), "推送镜像到仓库: demo:构建tag"; got != want {
+		t.Fatalf("stepDesc() 无 image_name 时 = %q, want %q", got, want)
+	}
+	if got, want := e.stepDesc(model.Step{Type: "registry_push", TargetImage: "custom", TargetTag: "v1"}, p), "推送镜像到仓库: custom:v1"; got != want {
+		t.Fatalf("stepDesc() 显式配置时 = %q, want %q", got, want)
+	}
+}
+
 func TestBuildNoStartsAtOneForEachProject(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

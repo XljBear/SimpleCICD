@@ -198,7 +198,7 @@ func (e *Engine) run(buildID int64) {
 
 	// 预先创建主流水线步骤的构建记录（pending）
 	stepIDs := map[string]int64{}
-	e.createBuildSteps(buildID, pipe.Steps, nil, stepIDs, red)
+	e.createBuildSteps(buildID, pipe.Steps, p, nil, stepIDs, red)
 	tag, failed, stepErr := e.runSteps(ctx, pipe.Steps, p, b, ws, tag, stepIDs, nil, red)
 	if stepErr != nil && ctx.Err() == nil {
 		log("ERROR: " + stepErr.Error())
@@ -213,7 +213,7 @@ func (e *Engine) run(buildID int64) {
 		if len(pipe.FailureSteps) > 0 && ctx.Err() == nil {
 			log("主流水线失败，执行失败流水线")
 			failureIDs := map[string]int64{}
-			e.createBuildSteps(buildID, pipe.FailureSteps, []int{-1}, failureIDs, red)
+			e.createBuildSteps(buildID, pipe.FailureSteps, p, []int{-1}, failureIDs, red)
 			_, _, failureErr := e.runSteps(ctx, pipe.FailureSteps, p, b, ws, tag, failureIDs, []int{-1}, red)
 			if failureErr != nil && ctx.Err() == nil {
 				log("失败流水线执行失败: " + failureErr.Error())
@@ -282,7 +282,7 @@ func (e *Engine) markRemainingSkipped(buildID int64) {
 	}
 }
 
-func (e *Engine) stepDesc(s model.Step) string {
+func (e *Engine) stepDesc(s model.Step, p *model.Project) string {
 	switch s.Type {
 	case "script":
 		return s.Command
@@ -295,11 +295,21 @@ func (e *Engine) stepDesc(s model.Step) string {
 	case "remote_shell":
 		return s.Command
 	case "registry_push":
-		target := s.TargetImage
+		target := strings.TrimSpace(s.TargetImage)
+		if target == "" && p != nil {
+			target = strings.TrimSpace(p.ImageName)
+			if target == "" {
+				target = strings.TrimSpace(p.Name)
+			}
+		}
 		if target == "" {
 			target = "项目镜像名"
 		}
-		return fmt.Sprintf("推送镜像到仓库: %s:%s", target, s.TargetTag)
+		tag := strings.TrimSpace(s.TargetTag)
+		if tag == "" {
+			tag = "构建tag"
+		}
+		return fmt.Sprintf("推送镜像到仓库: %s:%s", target, tag)
 	case "docker_build":
 		return "docker build -f " + s.Dockerfile + " -t <image>:<tag> " + s.Context
 	case "zip_archive":

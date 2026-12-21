@@ -25,10 +25,10 @@ func appendStepPath(path []int, i int) []int {
 }
 
 // createBuildSteps 创建一组步骤的构建记录，prefix 用于区分主流水线和失败流水线。
-func (e *Engine) createBuildSteps(buildID int64, steps []model.Step, prefix []int, out map[string]int64, red *redactor) {
+func (e *Engine) createBuildSteps(buildID int64, steps []model.Step, p *model.Project, prefix []int, out map[string]int64, red *redactor) {
 	for i, step := range steps {
 		path := appendStepPath(prefix, i)
-		desc := e.stepDesc(step)
+		desc := e.stepDesc(step, p)
 		if red != nil {
 			desc = red.Redact(desc)
 		}

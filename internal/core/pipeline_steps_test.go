@@ -46,9 +46,9 @@ func TestFailurePipelineSteps(t *testing.T) {
 
 	e := &Engine{Store: st}
 	mainIDs := map[string]int64{}
-	e.createBuildSteps(buildID, mainSteps, nil, mainIDs, nil)
+	e.createBuildSteps(buildID, mainSteps, p, nil, mainIDs, nil)
 	failureIDs := map[string]int64{}
-	e.createBuildSteps(buildID, failureSteps, []int{-1}, failureIDs, nil)
+	e.createBuildSteps(buildID, failureSteps, p, []int{-1}, failureIDs, nil)
 
 	_, failed, err := e.runSteps(context.Background(), mainSteps, p, b, t.TempDir(), "", mainIDs, nil, nil)
 	if err == nil || !failed {
@@ -104,7 +104,7 @@ func TestFailurePipelineItselfFails(t *testing.T) {
 	}
 	e := &Engine{Store: st}
 	failureIDs := map[string]int64{}
-	e.createBuildSteps(buildID, failureSteps, []int{-1}, failureIDs, nil)
+	e.createBuildSteps(buildID, failureSteps, p, []int{-1}, failureIDs, nil)
 
 	_, failed, err := e.runSteps(context.Background(), failureSteps, p, b, t.TempDir(), "", failureIDs, []int{-1}, nil)
 	if err == nil || !failed {
