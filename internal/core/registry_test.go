@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -87,5 +88,25 @@ func TestRunRegistryPushNoRegistry(t *testing.T) {
 	err = e.runRegistryPush(nil, model.Step{Type: "registry_push"}, &model.Project{}, &model.Build{}, "img:tag", func(string) {})
 	if err == nil || !strings.Contains(err.Error(), "请选择镜像仓库") {
 		t.Fatalf("未选择仓库应报错，实际 %v", err)
+	}
+}
+
+// 匿名仓库（无用户名）测试连接应跳过登录，不再触发交互式登录错误。
+func TestRegistryLoginAnonymousSkipsLogin(t *testing.T) {
+	d := &DockerService{}
+	out, err := d.RegistryLogin(context.Background(), "registry.example.com", "", "")
+	if err != nil {
+		t.Fatalf("匿名仓库应跳过登录，实际报错: %v", err)
+	}
+	if !strings.Contains(out, "匿名") {
+		t.Fatalf("应提示按匿名仓库处理，实际: %q", out)
+	}
+}
+
+// 空地址应直接报错。
+func TestRegistryLoginEmptyAddress(t *testing.T) {
+	d := &DockerService{}
+	if _, err := d.RegistryLogin(context.Background(), "", "user", "pass"); err == nil {
+		t.Fatal("空地址应报错")
 	}
 }

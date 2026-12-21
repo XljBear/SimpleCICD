@@ -116,7 +116,7 @@ export const api = {
     get: (id: number) => get<Registry>(`/api/registries/${id}`),
     save: (r: Partial<Registry>) => r.id ? put<Registry>(`/api/registries/${r.id}`, r) : post<Registry>('/api/registries', r),
     remove: (id: number) => del(`/api/registries/${id}`),
-    test: (data: { address: string; username: string; password: string }) => post<{ ok: boolean; message: string }>('/api/registries/test', data),
+    test: (data: { id?: number; address: string; username: string; password: string }) => post<{ ok: boolean; message: string }>('/api/registries/test', data),
   },
 }
 

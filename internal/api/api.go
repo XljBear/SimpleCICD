@@ -654,6 +654,7 @@ func (s *Server) deleteRegistry(w http.ResponseWriter, r *http.Request) {
 // testRegistry 用 docker login 测试仓库连通性与凭证。
 func (s *Server) testRegistry(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		ID       int64  `json:"id"`
 		Address  string `json:"address"`
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -661,6 +662,16 @@ func (s *Server) testRegistry(w http.ResponseWriter, r *http.Request) {
 	if err := util.Body(r, &in); err != nil {
 		util.Fail(w, 400, "参数错误")
 		return
+	}
+	if in.Address == "" {
+		util.Fail(w, 400, "仓库地址不能为空")
+		return
+	}
+	// 编辑已有仓库时密码框留空（"留空表示不修改"），此时用库中已保存的密码测试。
+	if in.ID > 0 && in.Password == "" {
+		if old, err := s.ST.GetRegistry(in.ID); err == nil {
+			in.Password = old.Password
+		}
 	}
 	out, err := s.Engine.Docker.RegistryLogin(context.Background(), in.Address, in.Username, in.Password)
 	if err != nil {

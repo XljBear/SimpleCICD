@@ -63,18 +63,22 @@ func (d *DockerService) RemoveLocal(tag string) {
 }
 
 // RegistryLogin 用账号密码登录镜像仓库，用于配置页的连通性测试。
+//
+// 注意：必须始终使用 --password-stdin 从 stdin 传入密码，即使密码为空。
+// docker login 在非 TTY 环境下若没有 --password-stdin 会尝试交互式输入密码，
+// 直接报错 "cannot perform an interactive login from a non-TTY device"。
 func (d *DockerService) RegistryLogin(ctx context.Context, address, username, password string) (string, error) {
 	if address == "" {
 		return "", fmt.Errorf("仓库地址不能为空")
 	}
-	args := []string{"login", "-u", username, address}
-	if password != "" {
-		args = []string{"login", "--password-stdin", "-u", username, address}
+	// 匿名仓库（无用户名）无需登录，跳过即可，避免用空用户名触发交互式登录。
+	if username == "" {
+		return "未配置用户名，按匿名仓库处理，跳过登录校验", nil
 	}
-	cmd := exec.CommandContext(ctx, "docker", args...)
-	if password != "" {
-		cmd.Stdin = strings.NewReader(password)
-	}
+	// 有用户名时必须走 --password-stdin；密码为空也通过 stdin 传入空串，
+	// 让 docker 给出明确的认证失败信息，而不是非 TTY 的交互式登录错误。
+	cmd := exec.CommandContext(ctx, "docker", "login", "--password-stdin", "-u", username, address)
+	cmd.Stdin = strings.NewReader(password)
 	out, err := cmd.CombinedOutput()
 	return limit(string(out)), err
 }

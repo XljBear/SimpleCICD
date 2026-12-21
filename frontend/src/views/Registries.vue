@@ -51,7 +51,7 @@ async function test() {
   if (!form.address.trim()) { ElMessage.warning('请填写仓库地址'); return }
   testing.value = true
   try {
-    const r = await api.registries.test({ address: form.address.trim(), username: form.username.trim(), password: form.password })
+    const r = await api.registries.test({ id: editing.value ? form.id : undefined, address: form.address.trim(), username: form.username.trim(), password: form.password })
     ElMessage.success(r.message || '连接成功')
   } catch (e: any) { ElMessage.error(e.message) }
   finally { testing.value = false }
