@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"log"
+	"net"
 	"net/http"
 
 	"cicd/internal/api"
@@ -58,11 +59,24 @@ func main() {
 		Cfg: api.Config{JWTSecret: secret, DataDir: *data},
 	}
 
-	log.Printf("CI/CD 服务已启动: http://0.0.0.0%s (数据目录: %s)", *addr, *data)
+	log.Printf("CI/CD 服务已启动: http://%s (数据目录: %s)", displayAddr(*addr), *data)
 	server := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * 1e9,
 	}
 	log.Fatal(server.ListenAndServe())
+}
+
+// displayAddr 把监听地址转换为可展示的 HTTP 主机部分。
+// ":8080" 这类只指定端口的地址展示为 localhost:8080；指定 IP 时原样展示。
+func displayAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if host == "" {
+		host = "localhost"
+	}
+	return net.JoinHostPort(host, port)
 }
