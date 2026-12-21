@@ -19,6 +19,11 @@ const (
 	MaxConcurrentBuildsLimit   = 20
 )
 
+// buildImageTag 生成项目内唯一、按项目从 b1 开始递增的镜像 tag。
+func buildImageTag(imageName string, buildNo int64, commit string) string {
+	return fmt.Sprintf("%s:b%d-%s", strings.TrimSpace(imageName), buildNo, commit)
+}
+
 type Engine struct {
 	Store   *store.Store
 	Git     *GitService
@@ -186,7 +191,7 @@ func (e *Engine) run(buildID int64) {
 
 	tag := ""
 	if p.ImageName != "" {
-		tag = fmt.Sprintf("%s:b%d-%s", strings.TrimSpace(p.ImageName), buildID, commit)
+		tag = buildImageTag(p.ImageName, b.BuildNo, commit)
 		_ = e.Store.UpdateBuildResult(buildID, commit, tag)
 	}
 

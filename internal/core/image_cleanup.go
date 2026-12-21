@@ -17,7 +17,7 @@ type ProjectImage struct {
 	Tag        string `json:"tag"`
 	FullRef    string `json:"full_ref"`
 	ImageID    string `json:"image_id"`
-	BuildID    int64  `json:"build_id"` // 从 tag 解析出的构建号，0 表示非构建 tag（如 latest）
+	BuildID    int64  `json:"build_id"` // 从 tag 解析出的项目内构建编号，0 表示非构建 tag（如 latest）
 	Commit     string `json:"commit"`
 	SizeBytes  int64  `json:"size_bytes"`
 	Size       string `json:"size"`
@@ -44,7 +44,7 @@ type ProjectImageCleanResult struct {
 	Error      string   `json:"error,omitempty"`
 }
 
-// buildTagRe 匹配项目构建镜像 tag: b{buildID}-{commit}
+// buildTagRe 匹配项目构建镜像 tag: b{项目内构建编号}-{commit}
 var buildTagRe = regexp.MustCompile(`^b(\d+)-([0-9a-fA-F]+)$`)
 
 // listLocalImages 返回本机所有镜像（repository, tag, id, createdAt）

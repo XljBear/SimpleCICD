@@ -229,6 +229,8 @@ curl -X POST https://example.com/notify -d "project=${PROJECT_NAME}"
 
 未识别的变量会保持原样，仍交给 shell 处理（如 `${HOME}`）。脚本的工作目录也支持这些变量。
 
+镜像 tag 规则为 `<image_name>:b${BUILD_NO}-<commit>`，其中 `${BUILD_NO}` 是项目内构建编号，每个项目从 1 开始。历史 tag 保持原样，不会自动改名；规则从下一次构建开始生效。
+
 ### 项目自定义变量
 
 每个项目可以有自己的自定义变量，在「项目 → 构建变量」页维护（仅项目管理员及以上可增删改，其他成员只读）：
