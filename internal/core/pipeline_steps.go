@@ -92,6 +92,17 @@ func (e *Engine) executeStep(ctx context.Context, step model.Step, p *model.Proj
 		return tag, e.runRemoteShell(ctx, step, b, p, w.Log)
 	case "registry_push":
 		return tag, e.runRegistryPush(ctx, step, p, b, tag, w.Log)
+	case "zip_archive":
+		vars := e.stepTemplateVarsWithProject(b, p)
+		step.SourcePath = renderStepTemplate(step.SourcePath, vars)
+		step.ArchivePath = renderStepTemplate(step.ArchivePath, vars)
+		step.RemotePath = renderStepTemplate(step.RemotePath, vars)
+		return tag, e.runZipArchive(ctx, step, p, ws, w.Log)
+	case "transfer_files":
+		vars := e.stepTemplateVarsWithProject(b, p)
+		step.SourcePath = renderStepTemplate(step.SourcePath, vars)
+		step.RemotePath = renderStepTemplate(step.RemotePath, vars)
+		return tag, e.runTransferFiles(ctx, step, p, ws, w.Log)
 	case "deploy":
 		if tag == "" {
 			return tag, fmt.Errorf("没有可用的镜像 tag，请先配置并执行 docker_build 步骤")

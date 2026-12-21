@@ -7,7 +7,7 @@ import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, VideoPlay, Box, Promotion, Link, Plus, Monitor, Document, Upload } from '@element-plus/icons-vue'
+import { Delete, VideoPlay, Box, Promotion, Link, Plus, Monitor, Document, Upload, Folder, Files } from '@element-plus/icons-vue'
 import { api, newStep } from '../api'
 import type { BuildVariable, DeployServer, Pipeline, Project, ProjectVariable, Registry, Step, StepType } from '../types'
 
@@ -67,6 +67,8 @@ const stepOptions = [
   { type: 'registry_push' as StepType, title: '推送镜像到仓库', desc: 'docker tag + push，将镜像推送到 Docker Registry', icon: Upload, cls: 'registry' },
   { type: 'http_request' as StepType, title: '网络请求', desc: '调用自定义 HTTP 接口，可用于通知、审批或触发外部系统', icon: Link, cls: 'http' },
   { type: 'remote_shell' as StepType, title: '远程 Shell', desc: '在部署服务器上执行 Shell 命令，可用变量和 SSH 配置', icon: Monitor, cls: 'remote' },
+  { type: 'zip_archive' as StepType, title: '打包为 ZIP', desc: '将构建目录下的文件夹打包为 zip，可选上传到远程服务器解压', icon: Folder, cls: 'zip' },
+  { type: 'transfer_files' as StepType, title: '传输文件到服务器', desc: '把构建目录下的文件或文件夹发送到远程服务器指定目录', icon: Files, cls: 'transfer' },
 ]
 
 async function loadServers() {
@@ -144,6 +146,12 @@ function addStep(type: StepType) {
   addDialog.value = false
   editStep(index, addToFailure.value)
 }
+function isBuildRelPath(p: string) {
+  const v = (p || '').trim()
+  if (!v) return false
+  if (/^([A-Za-z]:)?[\\/]/.test(v)) return false
+  return !v.split(/[\\/]/).includes('..')
+}
 function editStep(i: number, failure = false) {
   editIndex.value = i
   editFailureIndex.value = failure ? i : -1
@@ -169,6 +177,18 @@ function confirmStep() {
   if (editing.value.type === 'registry_push') {
     if (!editing.value.registry_id) { ElMessage.warning('请选择镜像仓库'); return }
   }
+  if (editing.value.type === 'zip_archive') {
+    if (!isBuildRelPath(editing.value.source_path || '')) { ElMessage.warning('请填写构建目录内的源文件夹路径'); return }
+    if (editing.value.archive_path && !isBuildRelPath(editing.value.archive_path)) {
+      ElMessage.warning('压缩包路径必须是构建目录内的相对路径'); return
+    }
+    editing.value.timeout = editing.value.timeout || 30
+  }
+  if (editing.value.type === 'transfer_files') {
+    if (!isBuildRelPath(editing.value.source_path || '')) { ElMessage.warning('请填写构建目录内的源文件或文件夹路径'); return }
+    if (!(editing.value.remote_path || '').trim()) { ElMessage.warning('请填写远程目标目录'); return }
+    editing.value.timeout = editing.value.timeout || 30
+  }
   const target = editFailureIndex.value >= 0 ? failureDraft.value : draft.value
   target[editIndex.value] = editing.value
   editing.value = null
@@ -178,7 +198,7 @@ function removeStep(i: number, failure = false) {
   target.splice(i, 1)
 }
 function typeInfo(t: StepType) {
-  return { script: ['脚本', '#2563eb'], docker_build: ['Docker 构建', '#7c3aed'], deploy: ['部署', '#0891b2'], registry_push: ['推送仓库', '#0d9488'], http_request: ['网络请求', '#059669'], remote_shell: ['远程 Shell', '#ea580c'] }[t]
+  return { script: ['脚本', '#2563eb'], docker_build: ['Docker 构建', '#7c3aed'], deploy: ['部署', '#0891b2'], registry_push: ['推送仓库', '#0d9488'], http_request: ['网络请求', '#059669'], remote_shell: ['远程 Shell', '#ea580c'], zip_archive: ['打包 ZIP', '#d97706'], transfer_files: ['文件传输', '#4f46e5'] }[t]
 }
 function desc(s: Step) {
   if (s.type === 'script') return s.command || '（未配置指令）'
@@ -192,6 +212,15 @@ function desc(s: Step) {
     const ids = s.server_ids || []
     const target = ids.length ? `${ids.length} 台指定服务器` : '所有启用服务器'
     return `${s.command || '（未配置指令）'}\n目标: ${target}`
+  }
+  if (s.type === 'zip_archive') {
+    const arc = s.archive_path || ((s.source_path || '').replace(/[\\/]+$/, '') + '.zip')
+    return s.remote_path
+      ? `打包 ${s.source_path || '（未配置）'} → ${arc}\n解压到: ${s.remote_path}`
+      : `打包 ${s.source_path || '（未配置）'} → ${arc}\n仅保存在构建目录`
+  }
+  if (s.type === 'transfer_files') {
+    return `传输 ${s.source_path || '（未配置）'} → ${s.remote_path || '（未配置目录）'}`
   }
   const ids = s.server_ids || []
   if (!ids.length) return `部署镜像到该项目所有启用的服务器，保留最近的可配置数量历史版本`
@@ -410,6 +439,8 @@ onMounted(async () => {
             <el-option label="网络请求" value="http_request" />
             <el-option label="远程 Shell" value="remote_shell" />
             <el-option label="推送镜像到仓库" value="registry_push" />
+            <el-option label="打包为 ZIP" value="zip_archive" />
+            <el-option label="传输文件到服务器" value="transfer_files" />
           </el-select>
         </el-form-item>
         <template v-if="editing.type === 'script'">
@@ -489,6 +520,44 @@ onMounted(async () => {
             <el-input v-model="editing.target_tag" placeholder="留空使用构建 tag" />
           </el-form-item>
           <el-alert type="info" :closable="false" title="最终推送地址 = 仓库地址 / 命名空间 / 目标镜像名 : 目标Tag。支持构建变量。" />
+        </template>
+        <template v-if="editing.type === 'zip_archive'">
+          <el-form-item label="源文件夹">
+            <el-input v-model="editing.source_path" placeholder="dist" />
+            <div class="small muted mt8">只能是构建目录下的相对路径，如 dist、build/output。</div>
+          </el-form-item>
+          <el-form-item label="压缩包路径">
+            <el-input v-model="editing.archive_path" placeholder="留空则使用 源文件夹名.zip" />
+            <div class="small muted mt8">压缩包会保存在构建目录下（如 dist.zip），随构建工作区一起被系统自动清理。</div>
+          </el-form-item>
+          <el-form-item label="目标服务器">
+            <el-select v-model="editing.server_ids" multiple collapse-tags collapse-tags-tooltip placeholder="全部启用的服务器" style="width:100%">
+              <el-option v-for="s in servers" :key="s.id" :label="s.name + (s.enabled ? '' : '（已停用）')" :value="s.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="远程解压目录">
+            <el-input v-model="editing.remote_path" placeholder="/opt/myapp" />
+            <div class="small muted mt8">留空表示只打包不上传；填写后会把 zip 上传到所选服务器并解压到该目录（需服务器已安装 unzip）。</div>
+          </el-form-item>
+          <el-form-item label="超时（秒）"><el-input-number v-model="editing.timeout" :min="1" :max="300" /></el-form-item>
+          <el-alert type="info" :closable="false" title="路径支持构建变量，如 ${BUILD_NO}；所有压缩包都保存在构建目录内。" />
+        </template>
+        <template v-if="editing.type === 'transfer_files'">
+          <el-form-item label="源文件或文件夹">
+            <el-input v-model="editing.source_path" placeholder="dist/app.zip 或 dist" />
+            <div class="small muted mt8">只能是构建目录下的相对路径，禁止 .. 越界。</div>
+          </el-form-item>
+          <el-form-item label="目标服务器">
+            <el-select v-model="editing.server_ids" multiple collapse-tags collapse-tags-tooltip placeholder="全部启用的服务器" style="width:100%">
+              <el-option v-for="s in servers" :key="s.id" :label="s.name + (s.enabled ? '' : '（已停用）')" :value="s.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="远程目标目录">
+            <el-input v-model="editing.remote_path" placeholder="/opt/myapp/release" />
+            <div class="small muted mt8">文件按原名放入该目录；文件夹会以同名子目录传输到该目录下。</div>
+          </el-form-item>
+          <el-form-item label="超时（秒）"><el-input-number v-model="editing.timeout" :min="1" :max="300" /></el-form-item>
+          <el-alert type="info" :closable="false" title="通过 SSH 流式传输，无需在服务器额外安装 scp。路径支持构建变量。" />
         </template>
       </el-form>
       <template #footer><el-button @click="editing = null">取消</el-button><el-button type="primary" @click="confirmStep">确定</el-button></template>
@@ -576,6 +645,8 @@ onMounted(async () => {
 .add-step-card--http .add-step-icon { background: linear-gradient(135deg, #34d399, #059669); }
 .add-step-card--remote .add-step-icon { background: linear-gradient(135deg, #fb923c, #ea580c); }
 .add-step-card--registry .add-step-icon { background: linear-gradient(135deg, #2dd4bf, #0d9488); }
+.add-step-card--zip .add-step-icon { background: linear-gradient(135deg, #fbbf24, #d97706); }
+.add-step-card--transfer .add-step-icon { background: linear-gradient(135deg, #818cf8, #4f46e5); }
 .add-step-text { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding-right: 16px; }
 .add-step-title { font-size: 14px; font-weight: 700; color: #0f172a; }
 .add-step-desc { font-size: 12px; line-height: 1.5; color: var(--muted); }

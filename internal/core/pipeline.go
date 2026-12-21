@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -301,6 +302,17 @@ func (e *Engine) stepDesc(s model.Step) string {
 		return fmt.Sprintf("推送镜像到仓库: %s:%s", target, s.TargetTag)
 	case "docker_build":
 		return "docker build -f " + s.Dockerfile + " -t <image>:<tag> " + s.Context
+	case "zip_archive":
+		arc := strings.TrimSpace(s.ArchivePath)
+		if arc == "" {
+			arc = filepath.Base(strings.TrimSpace(s.SourcePath)) + ".zip"
+		}
+		if strings.TrimSpace(s.RemotePath) == "" {
+			return fmt.Sprintf("打包目录 %s → %s（仅本地）", s.SourcePath, arc)
+		}
+		return fmt.Sprintf("打包目录 %s → %s，并解压到 %s", s.SourcePath, arc, s.RemotePath)
+	case "transfer_files":
+		return fmt.Sprintf("传输 %s → 远程目录 %s", s.SourcePath, s.RemotePath)
 	case "deploy":
 		if len(s.ServerIDs) > 0 {
 			return fmt.Sprintf("部署镜像到 %d 台指定服务器（保留最近 %d 个版本）", len(s.ServerIDs), keepVersionsFromStore(e.Store))

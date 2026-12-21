@@ -96,7 +96,7 @@ type ProjectVariable struct {
 }
 
 // Step 流水线中的一个步骤
-// type: script | docker_build | deploy | http_request | remote_shell
+// type: script | docker_build | deploy | http_request | remote_shell | registry_push | zip_archive | transfer_files
 type Step struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
@@ -123,6 +123,11 @@ type Step struct {
 	TargetTag   string `json:"target_tag,omitempty"`   // 目标 tag，默认用构建 tag 的 tag 部分
 	// deploy: 镜像来源 local(docker save/load) | registry(远端 docker pull)
 	ImageSource string `json:"image_source,omitempty"`
+
+	// zip_archive / transfer_files: 均为构建工作区内的相对路径，禁止越界
+	SourcePath  string `json:"source_path,omitempty"`  // 源文件或目录
+	ArchivePath string `json:"archive_path,omitempty"` // zip 输出文件，必须也在构建目录下
+	RemotePath  string `json:"remote_path,omitempty"`  // 远程目标目录；zip 步骤留空则只打包不上传
 }
 
 // Pipeline 流水线定义

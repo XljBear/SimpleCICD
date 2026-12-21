@@ -90,7 +90,7 @@ export interface Member {
   permission: 'view' | 'build' | 'manage'
 }
 
-export type StepType = 'script' | 'docker_build' | 'deploy' | 'http_request' | 'remote_shell' | 'registry_push'
+export type StepType = 'script' | 'docker_build' | 'deploy' | 'http_request' | 'remote_shell' | 'registry_push' | 'zip_archive' | 'transfer_files'
 
 export interface Step {
   id: string
@@ -114,6 +114,10 @@ export interface Step {
   target_tag?: string
   // deploy 镜像来源
   image_source?: 'local' | 'registry'
+  // zip_archive / transfer_files：构建目录下的相对路径
+  source_path?: string
+  archive_path?: string
+  remote_path?: string
 }
 
 export interface Pipeline {

@@ -155,5 +155,18 @@ export function newStep(type: Step['type']): Step {
   if (type === 'deploy') {
     base.image_source = 'local'
   }
+  if (type === 'zip_archive') {
+    base.name = '打包为 ZIP'
+    base.source_path = ''
+    base.archive_path = ''
+    base.remote_path = ''
+    base.timeout = 30
+  }
+  if (type === 'transfer_files') {
+    base.name = '传输文件到服务器'
+    base.source_path = ''
+    base.remote_path = ''
+    base.timeout = 30
+  }
   return base
 }
