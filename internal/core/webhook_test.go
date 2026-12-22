@@ -40,6 +40,48 @@ func TestIsPushWebhook(t *testing.T) {
 	if !isPushWebhook(req, hookPayload{HookName: "push_hooks"}) {
 		t.Fatal("无事件头时应按 hook_name 判断为 Push")
 	}
+
+	// Gitee 合并请求可能带 Push Hook 头但 body 仍是 merge_requests，必须拒绝。
+	req = httptest.NewRequest(http.MethodPost, "/api/webhook/1", strings.NewReader("{}"))
+	req.Header.Set("X-Gitee-Event", "Push Hook")
+	if isPushWebhook(req, hookPayload{HookName: "merge_requests"}) {
+		t.Fatal("请求头与请求体事件冲突时不应触发构建")
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/webhook/1", strings.NewReader("{}"))
+	if isPushWebhook(req, hookPayload{HookName: "merge_requests"}) {
+		t.Fatal("hook_name 为 merge_requests 时不应触发构建")
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/webhook/1", strings.NewReader("{}"))
+	req.Header.Set("X-Gitee-Event", "Merge Request Hook")
+	if isPushWebhook(req, hookPayload{HookName: "push_hooks"}) {
+		t.Fatal("请求头与请求体事件冲突时不应触发构建")
+	}
+}
+
+func TestIsPushWebhookAcrossProviders(t *testing.T) {
+	cases := []struct {
+		name    string
+		header  string
+		value   string
+		payload hookPayload
+		want    bool
+	}{
+		{name: "GitHub Push", header: "X-GitHub-Event", value: "push", want: true},
+		{name: "GitHub PR", header: "X-GitHub-Event", value: "pull_request", want: false},
+		{name: "GitLab Push", header: "X-Gitlab-Event", value: "Push Hook", payload: hookPayload{ObjectKind: "push"}, want: true},
+		{name: "GitLab MR", header: "X-Gitlab-Event", value: "Merge Request Hook", payload: hookPayload{ObjectKind: "merge_request"}, want: false},
+		{name: "Gitea Push", header: "X-Gitea-Event", value: "push", want: true},
+		{name: "Gogs PR", header: "X-Gogs-Event", value: "pull_request", want: false},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodPost, "/api/webhook/1", strings.NewReader("{}"))
+		req.Header.Set(tc.header, tc.value)
+		if got := isPushWebhook(req, tc.payload); got != tc.want {
+			t.Errorf("%s: isPushWebhook() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }
 
 func TestPayloadCommit(t *testing.T) {

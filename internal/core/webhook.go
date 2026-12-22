@@ -26,6 +26,7 @@ type hookPayload struct {
 	Branch     string `json:"branch"`
 	Secret     string `json:"secret"`
 	HookName   string `json:"hook_name"`
+	ObjectKind string `json:"object_kind"` // GitLab: push / merge_request / tag_push
 	HeadCommit struct {
 		ID string `json:"id"`
 	} `json:"head_commit"`
@@ -34,13 +35,50 @@ type hookPayload struct {
 	} `json:"commits"`
 }
 
-// isPushWebhook 只接受代码 Push 事件，避免 Gitee 的 Merge Request / Issue / Note 等事件误触发构建。
-func isPushWebhook(r *http.Request, pl hookPayload) bool {
-	if ev := strings.TrimSpace(r.Header.Get("X-Gitee-Event")); ev != "" {
-		return ev == "Push Hook"
+func isPushEventName(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "push", "push hook", "push_hooks":
+		return true
+	default:
+		return false
 	}
-	if pl.HookName != "" {
-		return pl.HookName == "push_hooks"
+}
+
+// webhookEventHeaders 收集各 Git 平台声明事件类型的请求头。
+func webhookEventHeaders(r *http.Request) []string {
+	out := []string{}
+	for _, h := range []string{
+		"X-Gitee-Event", "X-Gitlab-Event", "X-GitHub-Event", "X-Gitea-Event", "X-Gogs-Event",
+	} {
+		if v := strings.TrimSpace(r.Header.Get(h)); v != "" {
+			out = append(out, h+"="+v)
+		}
+	}
+	return out
+}
+
+// isPushWebhook 只接受代码 Push 事件，避免各平台的 Merge Request / PR / Issue / Note / Tag 等事件误触发构建。
+// 请求头、hook_name、object_kind 只要有一处明确表示非 Push，就拒绝触发；
+// 全部为空时按通用 Webhook 兼容处理，再由 commit 去重兜底。
+func isPushWebhook(r *http.Request, pl hookPayload) bool {
+	indicators := webhookEventHeaders(r)
+	if v := strings.TrimSpace(pl.HookName); v != "" {
+		indicators = append(indicators, "hook_name="+v)
+	}
+	if v := strings.TrimSpace(pl.ObjectKind); v != "" {
+		indicators = append(indicators, "object_kind="+v)
+	}
+	if len(indicators) == 0 {
+		return true
+	}
+	for _, item := range indicators {
+		value := item
+		if i := strings.IndexByte(value, '='); i >= 0 {
+			value = value[i+1:]
+		}
+		if !isPushEventName(value) {
+			return false
+		}
 	}
 	return true
 }
@@ -124,7 +162,13 @@ func (h *WebhookService) Handle(w http.ResponseWriter, r *http.Request, projectI
 		return
 	}
 	if !isPushWebhook(r, pl) {
-		util.OK(w, map[string]any{"triggered": false, "reason": "仅处理 Push Hook 事件"})
+		util.OK(w, map[string]any{
+			"triggered":   false,
+			"reason":      "仅处理 Push 事件，已忽略当前事件",
+			"events":      webhookEventHeaders(r),
+			"hook_name":   pl.HookName,
+			"object_kind": pl.ObjectKind,
+		})
 		return
 	}
 	branch := pl.Branch
